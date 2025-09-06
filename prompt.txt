@@ -1,0 +1,136 @@
+Goal: Create a Python project named timelapse-xform (package: tlpx) for plant timelapse image processing with three interchangeable background isolation methods (plate subtraction, smart threshold, ML cutout), plus stabilization, deflicker, basic color/tone, denoise, sharpen, crop/scale, and video encode. Provide a CLI and a minimal Qt preview UI. Clean packaging, tests, CI, and pre-commit included.
+
+Architecture & Features
+- Pipeline order: stabilize → deflicker → background (plate|smart|ml) → color/tone → denoise → sharpen → crop/scale → encode.
+- Preset-driven: YAML config for knobs; single “process folder” command reads preset and runs batch.
+- CLI using Typer:
+  > tlpx process --preset preset.yml
+  > tlpx preview --preset preset.yml --every 200
+  > tlpx build --preset preset.yml --final out.mp4
+  > tlpx make-plate --input ./bg-frames --out ./bg.jpg
+  > tlpx tune --input sample.jpg --preset preset.yml (opens the UI on one image; save back to YAML)
+- UI (PySide6) full preset editor + preview:
+  > Load image/folder, scrub frames.
+  > Split-view (Original | Processed) with zoom/pan.
+  > Expose all preset options as collapsible groups (Stabilize, Deflicker, Background, Color/Tone, Denoise, Sharpen, Crop/Scale, Encode).
+  > Controls (sliders, dropdowns, checkboxes) are bound directly to the preset model.
+  > Save/Load preset.
+  > Run batch “Process Folder…” or “Build Video…” from within the UI, using the same pipeline as the CLI.
+  > Background worker thread for processing so UI stays responsive.
+- Performance: write hot loops with NumPy/OpenCV first. Leave stubs/hooks to later drop in Numba/Cython if needed.
+
+Repo layout
+```
+timelapse-xform/
+  tlpx/
+    __init__.py
+    cli.py
+    presets.py
+    io.py
+    pipeline.py
+    stabilize.py
+    deflicker.py
+    bg_plate.py
+    bg_smart.py
+    bg_ml.py
+    color_tone.py
+    denoise.py
+    sharpen.py
+    crop_scale.py
+    encode.py
+    ui/
+      __init__.py
+      app.py          # PySide6 minimal preview + preset editor
+      widgets.py
+  examples/
+    preset_plate.yml
+    preset_smart.yml
+    sample_frame.jpg
+  tests/
+    test_pipeline_smoke.py
+    test_masks_unit.py
+    test_preset_io.py
+  .gitignore
+  .editorconfig
+  LICENSE
+  README.md
+  CONTRIBUTING.md
+  CODE_OF_CONDUCT.md
+  pyproject.toml
+  pre-commit-config.yaml
+  Makefile
+```
+
+Key implementations (create working, minimal versions)
+1. bg_plate.py
+  - build_background_plate(frames_dir: Path, out: Path, method="median")
+  - mask_plate(frame_bgr, plate_bgr, channel="lab_l", thr=8) -> mask_uint8
+  - Do alignment to plate first (findTransformECC affine), then abs-diff in chosen channel; Otsu fallback when thr=None.
+
+2. bg_smart.py
+  - HSV low-V & low-S candidate; protect green-dominant (g - max(r,b) > margin) and sat≥Sth; clean with morphology; edge-pad optional.
+
+3. bg_ml.py
+  - Thin wrapper that calls rembg via Python API or subprocess; return mask or RGBA; if mask, composite onto black in code.
+
+4. stabilize.py
+  - align_to_ref(frame, ref, model="affine", ecc_iters=50) -> aligned, warp
+  - Provide RefManager that picks the first good frame; expose threshold to reset reference on large jumps.
+
+5. deflicker.py
+  - Foreground-aware gain: compute 95th percentile on masked area (fallback to whole frame if mask missing), match to moving target, optional smoothing window.
+
+6. color_tone.py
+  - White balance (per-channel gains), small S-curve (parametric), optional vignette fix.
+
+7. encode.py
+  - Spawn ffmpeg (present on PATH) with safe defaults; rebuild previews atomically (tmp → rename).
+
+8. presets.py
+  - Pydantic model or dataclass for strongly-typed presets; load/save YAML; validate ranges; provide defaults.
+
+9. pipeline.py
+  - Orchestrates modules; passes {image, mask, meta}; logs per-frame metrics (CSV).
+
+10. ui/app.py
+  - Minimal PySide6 window with: file open, method dropdown, sliders bound to preset, dual view (original vs processed), save preset.
+
+Dependencies
+  - Runtime: opencv-python, numpy, pillow, pyyaml, typer[all], rich, pydantic, tqdm
+  - Optional extras:
+    > [watch] watchdog
+    > [ml] rembg
+    > [ui] PySide6
+  - Dev: pytest, pytest-cov, ruff, black, mypy, types-PyYAML
+
+pyproject.toml
+  - Use setuptools with setuptools-scm for versioning.
+  - console_scripts: tlpx = tlpx.cli:app
+  - Optional extras as above.
+  - Ruff/Black config (line-length 100), mypy strict-ish.
+
+Pre-commit
+  - Hooks: ruff, black, mypy (–ignore-missing-imports), codespell, end-of-file-fixer, trailing-whitespace.
+
+CI (GitHub Actions)
+  - Matrix: {ubuntu-latest, macos-latest} × Python {3.10, 3.11, 3.12}
+  - Steps: setup-python, install (with extras [ui] skipped on CI), ruff/black check, mypy, pytest with coverage.
+
+Makefile
+  - make venv, make dev (install with [watch,ml]), make test, make lint, make fmt, make build.
+
+README.md
+  - Project goal, pipeline diagram, quick start, examples, how to create a plate, presets usage, known limitations.
+
+Tests (basic)
+  - Smoke test on a tiny synthetic image set.
+  - Unit tests: mask creation logic for plate & smart; preset load/save round-trip.
+
+Polish
+  - .editorconfig for 2-space YAML, 4-space Python.
+  - MIT LICENSE.
+  - CONTRIBUTING.md with dev setup instructions.
+
+Deliverables
+  - A compiling project with minimal working implementations for each module and a simple UI that can open examples/sample_frame.jpg, apply the smart mask with default preset, and save the preset.
+  - Ensure tlpx process --preset examples/preset_smart.yml runs without errors on examples/ and writes outputs to examples/out/.
