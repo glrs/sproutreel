@@ -1,0 +1,69 @@
+font_path: null
+height: 1080
+widgets:
+- color: '#e66100'
+  enabled: true
+  font_size: 24
+  height: 663
+  opacity: 1.0
+  props:
+    label: ''
+    style: linear
+    template: '{temp}'
+  type: text
+  width: 900
+  x: 1640
+  y: 260
+- color: '#63452c'
+  enabled: true
+  font_size: 24
+  height: 385
+  opacity: 1.0
+  props:
+    label: RelativeHumidity
+    style: linear
+    template: '{temp}'
+  type: gauge
+  width: 1011
+  x: 180
+  y: 780
+- color: '#FFFFFF'
+  enabled: true
+  font_size: 24
+  height: 499
+  opacity: 1.0
+  props:
+    label: Temperature
+    style: linear
+    template: '{temp}'
+  type: gauge
+  width: 1252
+  x: 140
+  y: 120
+- color: '#f8e45c'
+  enabled: true
+  font_size: 24
+  height: 633
+  opacity: 1.0
+  props:
+    label: RH
+    style: circular
+    template: '{rh}'
+  type: gauge
+  width: 863
+  x: 140
+  y: 1320
+- color: '#FFFFFF'
+  enabled: true
+  font_size: 24
+  height: 100
+  opacity: 1.0
+  props:
+    label: ''
+    style: linear
+    template: '{temp}'
+  type: text
+  width: 200
+  x: 2891
+  y: 1940
+width: 1920

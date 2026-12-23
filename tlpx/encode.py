@@ -1,17 +1,17 @@
 """Video encoding and output generation."""
 
-import cv2
-import numpy as np
-import subprocess
-import tempfile
-import platform
 import functools
 import json
+import platform
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Optional
+
+import cv2
+import numpy as np
+
 from . import io
-
-
 
 
 @functools.lru_cache(maxsize=1)
@@ -42,7 +42,11 @@ class VideoEncoder:
 
         # Validate ffmpeg availability
         if not self._check_ffmpeg():
-            sys_hint = "brew install ffmpeg" if platform.system() == "Darwin" else "sudo apt-get install ffmpeg"
+            sys_hint = (
+                "brew install ffmpeg"
+                if platform.system() == "Darwin"
+                else "sudo apt-get install ffmpeg"
+            )
             print(
                 "Warning: ffmpeg not found. Please install ffmpeg and ensure it's in PATH.\n"
                 f"macOS: {sys_hint if platform.system()=='Darwin' else 'brew install ffmpeg'}\n"
@@ -64,13 +68,17 @@ class VideoEncoder:
         prefer = (prefer or "auto").lower()
         bitrate = str(self.config.get("bitrate", "6M"))
         # macOS - VideoToolbox
-        if platform.system() == "Darwin" and ("h264_videotoolbox" in encoders) and (
-            prefer in {"auto", "videotoolbox"}
+        if (
+            platform.system() == "Darwin"
+            and ("h264_videotoolbox" in encoders)
+            and (prefer in {"auto", "videotoolbox"})
         ):
             return ["-c:v", "h264_videotoolbox", "-b:v", bitrate]
         # Linux - v4l2m2m
-        if platform.system() == "Linux" and ("h264_v4l2m2m" in encoders) and (
-            prefer in {"auto", "v4l2m2m"}
+        if (
+            platform.system() == "Linux"
+            and ("h264_v4l2m2m" in encoders)
+            and (prefer in {"auto", "v4l2m2m"})
         ):
             return ["-c:v", "h264_v4l2m2m", "-b:v", bitrate]
         # Software fallback
@@ -95,6 +103,11 @@ class VideoEncoder:
         # MP4 faststart
         if output_path.suffix.lower() == ".mp4":
             args.extend(["-movflags", "+faststart"])
+            
+        # Force MP4 format if output extension implies it (for temp files)
+        if str(output_path).endswith((".mp4", ".mov", ".m4v")) or ".mp4" in str(output_path):
+             args.extend(["-f", "mp4"])
+
         # Output path
         args.append(str(output_path))
         return args
@@ -133,7 +146,9 @@ class VideoEncoder:
 
             # Fast path with pattern
             input_pattern = str(temp_dir / "frame_%06d.png")
-            args = self._get_ffmpeg_args(["-framerate", str(self.fps), "-i", input_pattern], tmp_out)
+            args = self._get_ffmpeg_args(
+                ["-framerate", str(self.fps), "-i", input_pattern], tmp_out
+            )
 
             try:
                 print(f"Running ffmpeg: {' '.join(args)}")
@@ -150,7 +165,27 @@ class VideoEncoder:
 
     def encode_frame_sequence(self, input_dir: Path, output_path: Path) -> bool:
         """Encode a sequence of frame files to video with support for arbitrary filenames."""
-        frame_files = io.get_image_files(input_dir)
+        # Prefer a manifest.txt list if present (one path per line, relative or absolute)
+        manifest_list = input_dir / "manifest.txt"
+        frame_files = []
+        if manifest_list.exists():
+            try:
+                with manifest_list.open("r", encoding="utf-8") as f:
+                    lines = [ln.strip() for ln in f if ln.strip()]
+                for p in lines:
+                    pp = Path(p)
+                    if not pp.is_absolute():
+                        pp = input_dir / pp
+                    if pp.exists():
+                        frame_files.append(pp)
+                    else:
+                        print(f"Warning: listed frame does not exist and will be skipped: {pp}")
+            except Exception as e:
+                print(f"Failed reading manifest.txt, falling back to directory listing: {e}")
+                frame_files = io.get_image_files(input_dir)
+        else:
+            frame_files = io.get_image_files(input_dir)
+
         if not frame_files:
             print(f"No frame files found in {input_dir}")
             return False
@@ -184,10 +219,16 @@ class VideoEncoder:
                         ap = str(p.resolve())
                         ap_escaped = ap.replace("'", "'\\''")
                         f.write(f"file '{ap_escaped}'\n")
-                args = self._get_ffmpeg_args(["-f", "concat", "-safe", "0", "-i", str(list_file)], tmp_out)
-                # ensure framerate at input if not already included
-                if "-framerate" not in args:
-                    args[1:1] = ["-framerate", str(self.fps)]
+                args = self._get_ffmpeg_args(
+                    ["-f", "concat", "-safe", "0", "-i", str(list_file)], tmp_out
+                )
+                # For concat demuxer, set output frame rate
+                try:
+                    insert_pos = max(2, len(args) - 1)  # before output path
+                    args.insert(insert_pos, str(self.fps))
+                    args.insert(insert_pos, "-r")
+                except Exception:
+                    pass
                 print(f"Running ffmpeg: {' '.join(args)}")
                 subprocess.run(args, capture_output=True, text=True, check=True)
                 tmp_out.replace(output_path)
@@ -203,7 +244,9 @@ class VideoEncoder:
                 tmp_out.unlink(missing_ok=True)
         return False
 
-    def create_preview_video(self, frames: list[np.ndarray], output_path: Path, max_frames: int = 100) -> bool:
+    def create_preview_video(
+        self, frames: list[np.ndarray], output_path: Path, max_frames: int = 100
+    ) -> bool:
         """Create a preview video with limited frames."""
         if len(frames) > max_frames:
             step = max(1, len(frames) // max_frames)
@@ -240,8 +283,6 @@ def get_video_info(video_path: Path) -> dict[str, Any]:
         ]
 
         result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-
-        import json
 
         info = json.loads(result.stdout)
 
@@ -327,9 +368,9 @@ def batch_encode_frames(
 
 
 def create_thumbnail_grid(
-    frames: List[np.ndarray],
-    grid_size: Tuple[int, int] = (5, 5),
-    thumbnail_size: Tuple[int, int] = (200, 150),
+    frames: list[np.ndarray],
+    grid_size: tuple[int, int] = (5, 5),
+    thumbnail_size: tuple[int, int] = (200, 150),
 ) -> np.ndarray:
     """Create a thumbnail grid for preview."""
     rows, cols = grid_size

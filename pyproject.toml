@@ -45,10 +45,10 @@ headless = ["opencv-python-headless>=4.8.0"]
 tlpx = "tlpx.cli:app"
 
 [project.urls]
-Homepage = "https://github.com/glrs/timelapse-xform"
-Repository = "https://github.com/yourusecom/glrs/timelapse-xform.git"
-Documentation = "https://github.com/yourusecom/glrs/timelapse-xform#readme"
-Issues = "https://github.com/yourusecom/glrs/timelapse-xform/issues"
+Homepage = "https://github.com/glrs/sproutreel"
+Repository = "https://github.com/glrs/sproutreel.git"
+Documentation = "https://github.com/glrs/sproutreel#readme"
+Issues = "https://github.com/glrs/sproutreel/issues"
 
 [tool.setuptools]
 packages = { find = {} }

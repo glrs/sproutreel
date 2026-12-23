@@ -135,11 +135,10 @@ def mask_plate(frame_bgr: np.ndarray, plate_bgr: np.ndarray,
     return mask
 
 
-def process_frame_with_plate(frame: np.ndarray, plate_path: Path, 
+def process_frame_with_plate(frame: np.ndarray, plate: np.ndarray, 
                            config: dict) -> Tuple[np.ndarray, np.ndarray]:
     """Process a single frame using plate subtraction."""
-    # Load background plate
-    plate = io.load_image(plate_path)
+    # Plate is now passed as an array, avoiding repeated IO
     
     # Create mask
     mask = mask_plate(

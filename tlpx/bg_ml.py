@@ -16,6 +16,15 @@ def _check_rembg_available() -> bool:
     except ImportError:
         return False
 
+    # Also check for onnxruntime as it is a common missing dependency for rembg
+    try:
+        import onnxruntime
+    except ImportError:
+        print("Warning: rembg detected but onnxruntime missing. 'pip install onnxruntime' probably needed.")
+        return False
+        
+    return True
+
 
 def _run_rembg_subprocess(input_path: Union[str, Path], 
                          output_path: Union[str, Path],
@@ -35,6 +44,8 @@ def _run_rembg_subprocess(input_path: Union[str, Path],
         return True
     except subprocess.CalledProcessError as e:
         print(f"rembg subprocess failed: {e}")
+        if e.stderr:
+            print(f"STDERR: {e.stderr}")
         return False
     except FileNotFoundError:
         print("rembg command not found. Please install rembg: pip install rembg")

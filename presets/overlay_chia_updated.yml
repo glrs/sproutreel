@@ -1,0 +1,43 @@
+font_path: null
+height: 1080
+widgets:
+- color: '#e01b24'
+  enabled: true
+  font_size: 24
+  height: 200
+  opacity: 1.0
+  props:
+    label: ''
+    style: linear
+    template: Text Value
+  type: day_counter
+  width: 497
+  x: 180
+  y: 120
+- color: '#FFFFFF'
+  enabled: true
+  font_size: 24
+  height: 692
+  opacity: 1.0
+  props:
+    label: Temperature
+    style: circular
+    template: '{temp:.1f}C'
+  type: gauge
+  width: 694
+  x: 140
+  y: 380
+- color: '#1a5fb4'
+  enabled: true
+  font_size: 24
+  height: 193
+  opacity: 1.0
+  props:
+    label: Humidity
+    style: linear
+    template: '{rh:.1f}RH'
+  type: gauge
+  width: 570
+  x: 120
+  y: 1140
+width: 1920

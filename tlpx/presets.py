@@ -118,6 +118,7 @@ class ProcessingPreset(BaseModel):
     
     name: str = "Default"
     description: str = "Default processing preset"
+    version: int = 1
     
     stabilize: StabilizeConfig = StabilizeConfig()
     deflicker: DeflickerConfig = DeflickerConfig()

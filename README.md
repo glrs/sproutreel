@@ -198,11 +198,35 @@ The Qt-based tuning application provides:
 
 ## Development
 
+## Manifest-aware batch (MVP-0)
+
+- Input: a folder of images plus a newline-delimited JSON manifest (JSONL), one object per frame, e.g.
+  {"file":"timelapse-2025-09-20T23-53-59-817Z.jpg","ts":"2025-09-20T23:53:59.817Z","kind":"timelapse","temp":27.2,"rh":63}
+- Deterministic ordering: if a manifest is present, order by ts (UTC) with filename tiebreak; otherwise fall back to file mtime, then EXIF capture time, then numeric filename sort.
+- Idempotent and resumable: `tlpx process` writes processed/ with atomic writes (*.tmp → rename) and skips frames that are already processed.
+- Observability: writes metrics.csv (index,file,ts,kind,temp,rh,mask_coverage,notes) and manifest.txt (ordered list of output files) into the output directory.
+- Encoder integration: `tlpx build` prefers manifest.txt ordering when present; output is MP4 yuv420p with +faststart.
+
+Quick start:
+
+```bash
+# Process with a preset (creates processed/, metrics.csv, manifest.txt)
+tlpx process ./examples/packing preset.yml --output ./examples/packing/processed
+
+# Build video preferring processed/ and manifest ordering
+tlpx build ./examples/packing preset.yml --use-processed --output ./examples/packing/out.mp4
+```
+
+Notes:
+- Missing manifest entries and extra files are detected; processing continues and warnings are recorded.
+- If images with manual_ prefix are present, they are included by default for CLI; the UI may prompt in a future iteration.
+- Timezones: ts values ending in Z are parsed as UTC without local-time conversion.
+
 ### Setup
 
 ```bash
 # Clone repository
-git clone https://github.com/yourusername/timelapse-xform.git
+git clone https://github.com/glrs/sproutreel.git
 cd timelapse-xform
 
 # Create virtual environment
