@@ -19,6 +19,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
+from socketserver import TCPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import available_timezones
@@ -63,6 +64,11 @@ class GuiServer(ThreadingHTTPServer):
         self.url = f"http://{HOST}:{self.server_port}/?token={self.token}"
         # What the page's Quit button does. shutdown() waits for the server loop to end.
         self.quit: Callable[[], None] = threading.Thread(target=self.shutdown, daemon=True).start
+
+    def server_bind(self) -> None:
+        # HTTPServer also looks up the computer's name here, which can take half a minute on a Mac.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = HOST, self.server_address[1]
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         # The browser drops requests all the time, for example when a video is scrubbed.

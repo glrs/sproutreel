@@ -34,7 +34,7 @@ jobs:
           name: mac
           path: Sproutreel-mac.dmg
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           name: mac-screenshot
           path: "*.png"
