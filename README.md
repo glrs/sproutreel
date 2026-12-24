@@ -8,10 +8,12 @@ Runs on Apple silicon Macs and Linux. ffmpeg is included.
 
 ## Install
 
-The [releases](https://github.com/glrs/sproutreel/releases) have a ready program that needs
-nothing else.
+Download the program for your system. It needs nothing else.
 
-**Mac** (macOS 14 or newer): open `Sproutreel-mac.dmg` and drag Sproutreel to Applications.
+- [Sproutreel for Mac](https://github.com/glrs/sproutreel/releases/latest/download/Sproutreel-mac.dmg) (Apple silicon, macOS 15 or newer)
+- [Sproutreel for Linux](https://github.com/glrs/sproutreel/releases/latest/download/sproutreel-linux-x86_64.tar.gz) (Intel or AMD, glibc 2.35 or newer, such as Ubuntu 22.04)
+
+**Mac:** open `Sproutreel-mac.dmg` and drag Sproutreel to Applications.
 Opening it shows its page in your browser; click its Dock icon to get the page back. The app is
 not registered with Apple, so macOS blocks it the first time. Close that message, go to
 System Settings > Privacy & Security, scroll down and click **Open Anyway**.
@@ -23,7 +25,7 @@ sudo mkdir -p /usr/local/bin
 sudo ln -s /Applications/Sproutreel.app/Contents/MacOS/sproutreel /usr/local/bin/sproutreel
 ```
 
-**Linux** (Intel or AMD, glibc 2.35 or newer, such as Ubuntu 22.04): unpack
+**Linux:** unpack
 `sproutreel-linux-x86_64.tar.gz` and run the `sproutreel` file in it. Without a command it opens
 the page in your browser. It takes a few seconds to start, because it first unpacks itself.
 
@@ -167,4 +169,5 @@ The code before the rewrite is under the tag `legacy-tlpx`.
 ## License
 
 MIT. The bundled font, DejaVu Sans, has [its own license](src/sproutreel/fonts/LICENSE_DEJAVU).
-The `imageio-ffmpeg` package supplies an ffmpeg build under the GPL.
+The ready programs contain ffmpeg, which is under the GPL, and other libraries. Their licenses and
+where to find ffmpeg's source are in the `licenses` folder that comes with each download.

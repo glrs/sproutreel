@@ -20,6 +20,7 @@ jobs:
           python-version: "3.13"
       - run: python -m pip install . --group package
       - run: pyinstaller --noconfirm packaging/sproutreel.spec
+      - run: plutil -extract LSMinimumSystemVersion raw dist/Sproutreel.app/Contents/Info.plist
       - run: codesign --verify --deep --strict dist/Sproutreel.app
       - run: python packaging/smoke_test.py dist/Sproutreel.app/Contents/MacOS/sproutreel
       - run: packaging/mac_app_test.sh dist/Sproutreel.app
@@ -28,6 +29,7 @@ jobs:
           mkdir image
           ditto dist/Sproutreel.app image/Sproutreel.app
           ln -s /Applications image/Applications
+          cp -R dist/licenses image/Licenses
           hdiutil create -volname Sproutreel -srcfolder image -format ULFO Sproutreel-mac.dmg
       - uses: actions/upload-artifact@v4
         with:
@@ -50,7 +52,7 @@ jobs:
       - run: python -m pip install . --group package
       - run: pyinstaller --noconfirm packaging/sproutreel.spec
       - run: python packaging/smoke_test.py dist/sproutreel
-      - run: tar -C dist -czf sproutreel-linux-x86_64.tar.gz sproutreel
+      - run: tar -C dist -czf sproutreel-linux-x86_64.tar.gz sproutreel licenses
       - uses: actions/upload-artifact@v4
         with:
           name: linux
