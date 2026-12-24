@@ -25,7 +25,7 @@ from zoneinfo import available_timezones
 from ..errors import SproutreelError
 from ..manifest import Range
 from ..settings import Settings, load_settings, settings_from, settings_text
-from .session import Outdated, Session, browse, recall, remember, schema
+from .session import Outdated, Session, browse, load_look, recall, remember, save_look, schema
 
 HOST = "127.0.0.1"
 MAX_BODY = 1 << 20
@@ -221,6 +221,7 @@ def _start(server: GuiServer, data: dict) -> dict:
         "zones": sorted(available_timezones()),
         "given": server.start,
         "last": recall(),
+        "look": load_look(),
         "home": str(Path.home()),
         "mac": sys.platform == "darwin",
     }
@@ -312,6 +313,7 @@ ACTIONS: dict[str, Callable[[GuiServer, dict], Any]] = {
     "/api/settings/read": _read_settings,
     "/api/settings/write": _write_settings,
     "/api/remember": _remember,
+    "/api/look": lambda server, data: save_look(str(data["theme"]), int(data["panel"])),
     "/api/reveal": _reveal,
 }
 

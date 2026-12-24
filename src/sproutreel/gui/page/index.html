@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,6 +16,8 @@
   <span class="space"></span>
   <button id="load-settings" class="quiet" type="button">Load settings…</button>
   <button id="save-settings" class="quiet" type="button">Save settings…</button>
+  <button id="reset-settings" class="quiet" type="button">Reset settings</button>
+  <button id="theme" class="quiet" type="button"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/></svg></button>
   <button id="make" class="primary" type="button" disabled>Make video…</button>
 </header>
 
@@ -42,10 +44,12 @@
       <video id="video" controls loop playsinline></video>
       <button id="player-close" type="button">Back to the preview</button>
     </div>
+    <div id="notice" role="status" hidden></div>
     <p id="problem" role="alert" hidden></p>
   </section>
 
-  <aside aria-label="Adjustments">
+  <div id="edge" role="separator" aria-orientation="vertical" aria-label="Width of the side panel" tabindex="0" title="Drag to resize. Double-click for the usual width."></div>
+  <aside id="side" aria-label="Adjustments">
     <div role="tablist" id="tabs">
       <button role="tab" type="button" data-tab="picture" id="tab-picture" aria-controls="panel">Picture</button>
       <button role="tab" type="button" data-tab="overlay" id="tab-overlay" aria-controls="panel">Overlay</button>
@@ -72,6 +76,7 @@
   </div>
 </footer>
 
+<div id="tip" aria-hidden="true" hidden></div>
 <dialog id="dialog"></dialog>
 </body>
 </html>

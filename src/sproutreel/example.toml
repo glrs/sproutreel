@@ -25,8 +25,8 @@ photos = 5           # how many photos to average; more is smoother and slower
 
 [shadows]
 enabled = true
-strength = 1.0       # 0 leaves the cloth as it is, 1 makes it black
-contrast = 10        # what is this much brighter than the bare cloth (0-255) stays
+strength = 1.0       # 0 leaves a dark background as it is, 1 makes it black
+contrast = 10        # what is this much brighter than the bare background (0-255) stays
 reflections = 25     # wide light spots up to this much brighter are darkened too; 0: off
 
 [gaps]
@@ -80,3 +80,29 @@ show_time = true     # say how much time is missing, in a close-up or fade
 # size = 0.025
 # color = "#FFFFFF"
 # opacity = 0.9
+# bar_color = ""       # empty: the same as color
+# zones = "three"      # "off", "two" (good, too high) or "three" (also too low)
+# low = 18
+# high = 28
+# low_color = "#4AA3FF"
+# good_color = "#5CC46B"
+# high_color = "#F0564A"
+# backdrop = 0.5       # a box behind the element; 0: none, 1: solid
+# backdrop_color = "#000000"
+
+# Temperature and humidity in one element. A reading that no photo has is left out.
+# min, max, low and high are for the temperature, rh_low and rh_high for the humidity.
+
+# [[overlay]]
+# type = "climate"
+# style = "circular"
+# min = 10
+# max = 35
+# zones = "two"
+# high = 28
+# rh_high = 70
+# x = 0.97
+# y = 0.97
+# anchor = "bottom-right"
+# width = 0.12
+# size = 0.025

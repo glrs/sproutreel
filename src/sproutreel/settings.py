@@ -72,7 +72,7 @@ class Shadows:
 class Widget:
     """One overlay element. Positions and sizes are fractions of the video's width or height."""
 
-    type: str = field(default="text", metadata=_choice("text", "day", "gauge"))
+    type: str = field(default="text", metadata=_choice("text", "day", "gauge", "climate"))
     x: float = field(default=0.03, metadata=_range(0, 1))
     y: float = field(default=0.03, metadata=_range(0, 1))
     anchor: str = field(
@@ -80,17 +80,30 @@ class Widget:
         metadata=_choice("top-left", "top-right", "bottom-left", "bottom-right", "center"),
     )
     size: float = field(default=0.035, metadata=_range(0.005, 0.5))  # text height
-    color: str = "#FFFFFF"
+    color: str = "#FFFFFF"  # of the text
     opacity: float = field(default=1.0, metadata=_range(0, 1))
+    # A box behind the element, for busy or bright pictures. 0: none, 1: solid.
+    backdrop: float = field(default=0.0, metadata=_range(0, 1))
+    backdrop_color: str = "#000000"
     text: str = ""  # text: the template; day: defaults to "Day {day}"; gauge: the value
-    # Gauges only
-    value: str = field(default="temp", metadata=_choice("temp", "rh"))
+    # Gauges and the combined "climate" element, which shows temperature and humidity
+    value: str = field(default="temp", metadata=_choice("temp", "rh"))  # gauge only
     style: str = field(default="linear", metadata=_choice("linear", "circular"))
-    min: float = 0.0
+    min: float = 0.0  # climate: of the temperature; humidity always goes from 0 to 100
     max: float = 100.0
     width: float = field(default=0.2, metadata=_range(0.01, 1))
     height: float = field(default=0.02, metadata=_range(0.005, 1))
     label: str = ""
+    bar_color: str = ""  # empty: the same as the text
+    # Color zones. two: good up to `high`, then too high. three: also too low, below `low`.
+    zones: str = field(default="off", metadata=_choice("off", "two", "three"))
+    low: float = 18.0
+    high: float = 28.0
+    rh_low: float = 40.0  # the same for humidity, in climate elements
+    rh_high: float = 70.0
+    low_color: str = "#4AA3FF"
+    good_color: str = "#5CC46B"
+    high_color: str = "#F0564A"
 
 
 GAP_USES = ("stitch", "closeup", "fade", "dissolve", "split")

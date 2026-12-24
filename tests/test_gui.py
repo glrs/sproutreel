@@ -249,7 +249,9 @@ def test_nothing_is_saved_on_the_drive_with_the_photos(monkeypatch, tmp_path):
     def stat(path, **_):
         return SimpleNamespace(st_dev=drives.get("/".join(str(path).split("/")[:2]), 1))
 
+    last = {"inputs": ["/usb/photos"]}
     with monkeypatch.context() as patch:
+        patch.setattr(session_module, "recall", lambda: last)
         patch.setattr(session_module.Path, "stat", stat)
         patch.setattr(session_module.Path, "home", lambda: Path("/home/me"))
         with pytest.raises(SproutreelError, match="saves nothing there"):
@@ -258,6 +260,12 @@ def test_nothing_is_saved_on_the_drive_with_the_photos(monkeypatch, tmp_path):
         session.check_place(Path("/home/me/v.mp4"))
         session.inputs = [Path("/home/me/photos")]
         session.check_place(Path("/home/me/photos/v.mp4"))
+        # Not opened yet, but the photos of last time are there.
+        session.inputs = []
+        with pytest.raises(SproutreelError, match="saves nothing there"):
+            session.check_place(Path("/usb/s.toml"))
+        last.clear()
+        session.check_place(Path("/usb/s.toml"))
     session.close()
 
 
@@ -317,3 +325,9 @@ def test_browse_and_remember(client, photos):
     assert recall() is None
     client.post("remember", inputs=[str(photos)], settings=asdict(PLAIN), output="")
     assert recall()["inputs"] == [str(photos)]
+
+
+def test_look_is_kept(client):
+    assert client.post("start")["look"] == {"theme": "dark", "panel": 0}
+    client.post("look", theme="light", panel=412)
+    assert client.post("start")["look"] == {"theme": "light", "panel": 412}

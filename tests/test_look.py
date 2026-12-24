@@ -103,7 +103,7 @@ def test_bright_background_is_left_alone(tmp_path, capsys):
         photo = np.clip(scene(200 + 20 * i).astype(int) + 150, 0, 255).astype(np.uint8)
         cv2.imwrite(str(tmp_path / f"p/{i}.png"), photo)
     assert main(["make", str(tmp_path / "p"), "-o", str(tmp_path / "v.mp4")]) == 0
-    assert "No dark cloth found" in capsys.readouterr().out
+    assert "No dark background found" in capsys.readouterr().out
     assert decode(tmp_path / "v.mp4")[0][20, 20].mean() > 160
 
 
