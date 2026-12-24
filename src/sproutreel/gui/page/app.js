@@ -35,7 +35,7 @@ async function api(action, data = {}) {
       body: JSON.stringify(data),
     });
   } catch {
-    throw new ApiError("Sproutreel is not running any more. Start it again with: sproutreel gui", {
+    throw new ApiError("Sproutreel is not running any more. Start it again and use the page that it opens.", {
       gone: true,
     });
   }
@@ -1529,6 +1529,30 @@ function notesDialog() {
   dialog("Notes about these photos", [h("div", { class: "notes" }, parts)], [{ label: "Close", primary: true }]);
 }
 
+async function quit() {
+  try {
+    await api("quit");
+  } catch (e) {
+    if (!e.data?.gone) throw e;
+  }
+  clearTimeout(polling);
+  document.title = "Sproutreel";
+  document.body.replaceChildren(
+    h("div", { id: "bye" }, h("h2", {}, "Sproutreel has quit"), h("p", {}, "You can close this page.")),
+  );
+}
+
+function quitDialog() {
+  if (app.job?.kind !== "render") {
+    quit().catch((e) => problem("job", e.message));
+    return;
+  }
+  dialog("Quit Sproutreel?", [h("p", {}, "A video is being made. It will be lost if you quit now.")], [
+    { label: "Quit", run: quit },
+    { label: "Keep going", primary: true },
+  ]);
+}
+
 // --- Look of the page ---
 
 const look = { theme: "dark", panel: 0 };
@@ -1607,6 +1631,7 @@ function wire() {
       extra: [h("p", { class: "muted" }, "The sproutreel make command can use this file with --settings.")],
       save: (path, overwrite) => api("settings/write", { path, settings: app.settings, overwrite }),
     });
+  $("quit").onclick = quitDialog;
   $("make").onclick = makeDialog;
   $("job-stop").onclick = () => api("stop").then(poll, (e) => problem("job", e.message));
   $("previous").onclick = () => go(app.index - 1);

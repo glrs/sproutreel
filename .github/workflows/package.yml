@@ -1,0 +1,74 @@
+name: Package
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", "pyproject.toml", ".github/workflows/package.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install . --group package
+      - run: pyinstaller --noconfirm packaging/sproutreel.spec
+      - run: plutil -extract LSMinimumSystemVersion raw dist/Sproutreel.app/Contents/Info.plist
+      - run: codesign --verify --deep --strict dist/Sproutreel.app
+      - run: python packaging/smoke_test.py dist/Sproutreel.app/Contents/MacOS/sproutreel
+      - run: packaging/mac_app_test.sh dist/Sproutreel.app
+      - name: Make the disk image
+        run: |
+          mkdir image
+          ditto dist/Sproutreel.app image/Sproutreel.app
+          ln -s /Applications image/Applications
+          cp -R dist/licenses image/Licenses
+          hdiutil create -volname Sproutreel -srcfolder image -format ULFO Sproutreel-mac.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: Sproutreel-mac.dmg
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: mac-screenshot
+          path: "*.png"
+
+  linux:
+    # The oldest supported system, because the program needs this version of glibc or newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install . --group package
+      - run: pyinstaller --noconfirm packaging/sproutreel.spec
+      - run: python packaging/smoke_test.py dist/sproutreel
+      - run: tar -C dist -czf sproutreel-linux-x86_64.tar.gz sproutreel licenses
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: sproutreel-linux-x86_64.tar.gz
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [mac, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes files/mac/* files/linux/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

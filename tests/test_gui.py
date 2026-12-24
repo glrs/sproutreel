@@ -343,3 +343,10 @@ def test_look_is_kept(client):
     assert client.post("start")["look"] == {"theme": "dark", "panel": 0}
     client.post("look", theme="light", panel=412)
     assert client.post("start")["look"] == {"theme": "light", "panel": 412}
+
+
+def test_quit(client):
+    thread = next(t for t in threading.enumerate() if t.name.endswith("(serve_forever)"))
+    client.post("quit")
+    thread.join(10)
+    assert not thread.is_alive()

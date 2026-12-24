@@ -181,3 +181,5 @@ dialog .muted { color: var(--muted); }
   #transport { flex-wrap: wrap; }
   header { flex-wrap: wrap; }
 }
+
+#bye { margin: auto; text-align: center; }
