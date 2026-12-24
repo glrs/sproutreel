@@ -45,6 +45,23 @@ def test_known_camera_shift_is_recovered_while_the_plant_grows(tmp_path):
     assert found.max() < 0.25
 
 
+def edge(profile, level=84):
+    """Position, to a fraction of a pixel, where a profile first rises above a level."""
+    i = int(np.argmax(profile > level))
+    assert i > 0
+    return i - 1 + (level - profile[i - 1]) / (profile[i] - profile[i - 1])
+
+
+def pot_edges(frame):
+    """Left, right and bottom edge of the pot, below the leaves. Red is 150 there, cloth 18."""
+    red = frame[:, :, 2].astype(float)
+    h, w = red.shape
+    middle = red[:, w // 2 - 40 : w // 2 + 40].mean(1)
+    bottom = h - 1 - edge(middle[::-1])
+    columns = red[int(bottom) - 60 : int(bottom) - 20].mean(0)
+    return edge(columns), w - 1 - edge(columns[::-1]), bottom
+
+
 def test_pot_stands_still_in_the_video(tmp_path):
     """Fails if the shift is ignored, or applied in the wrong direction."""
     plant = Plant()
@@ -54,15 +71,8 @@ def test_pot_stands_still_in_the_video(tmp_path):
     assert 0.8 < summary.plan.kept < 1
     assert not summary.plan.filled_edges
     frames = decode(tmp_path / "v.mp4")
-    pots = []
-    for frame in frames:
-        # The rim of the pot, by its colour.
-        rim = cv2.inRange(frame, (70, 95, 165), (110, 145, 215))
-        rim[: frame.shape[0] * 3 // 4] = 0
-        rows, cols = np.nonzero(rim)
-        assert len(rows) > 100
-        pots.append((*np.quantile(cols, [0.02, 0.98]), np.median(rows)))
-    assert np.ptp(pots, axis=0).max() <= 1
+    pots = np.array([pot_edges(frame) for frame in frames])
+    assert np.ptp(pots, axis=0).max() < 0.5
 
 
 def test_dark_photo_gets_a_position_between_its_neighbours(tmp_path):
