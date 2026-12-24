@@ -81,7 +81,7 @@ def test_dark_photo_gets_a_position_between_its_neighbours(tmp_path):
     cv2.imwrite(str(tmp_path / "p/p005.jpg"), np.zeros((800, 1200, 3), np.uint8))
     os.utime(tmp_path / "p/p005.jpg", (1005, 1005))
     shots = run(tmp_path / "p").shots
-    assert [s.name for s in shots if not s.aligned] == ["p005.jpg"]
+    assert [s.key for s in shots if not s.aligned] == ["p005.jpg"]
     middle = (np.array(shots[4].transform) + np.array(shots[6].transform)) / 2
     assert np.allclose(shots[5].transform, middle, atol=1e-3)
 

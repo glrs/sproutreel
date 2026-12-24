@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .errors import SproutreelError
 from .make import Summary, make_video
+from .manifest import Range
 from .settings import Settings, load_settings
 
 
@@ -19,12 +20,28 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=_version())
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
-    make = commands.add_parser("make", help="make a video from a folder of photos")
-    make.add_argument("photos", type=Path, help="folder with the photos")
+    make = commands.add_parser("make", help="make a video from photos or chunks of photos")
+    make.add_argument(
+        "photos",
+        type=Path,
+        nargs="+",
+        help="folder with photos or packed chunks (.tar.gz), or the chunks themselves",
+    )
     make.add_argument("-o", "--output", type=Path, required=True, help="the video, ending in .mp4")
     make.add_argument("-s", "--settings", type=Path, help="settings file (TOML)")
     make.add_argument(
-        "--manifest", type=Path, help="manifest file (JSON Lines); default: those in the folder"
+        "--from",
+        dest="start",
+        metavar="START",
+        help="start at this chunk (its file name), date (2026-02-02) or time (2026-02-02T13:15)",
+    )
+    make.add_argument(
+        "--to", dest="end", metavar="END", help="end with this chunk, date or time, included"
+    )
+    make.add_argument(
+        "--manifest",
+        type=Path,
+        help="manifest (JSON Lines); default: those with the photos",
     )
     make.add_argument("--no-cache", action="store_true", help="measure all photos again")
     make.add_argument("--workers", type=int, help="photos to process at once; fewer saves memory")
@@ -64,14 +81,19 @@ def _report(summary: Summary, settings: Settings) -> None:
         f"Saved {summary.output}: {summary.frames} frames, "
         f"{summary.frames / summary.fps:.1f} s, {plan.width}x{plan.height}"
     )
+    if listed.chunks:
+        first, last = listed.chunks[0], listed.chunks[-1]
+        span = first if first == last else f"{first} to {last}"
+        print(f"Used {len(listed.chunks)} chunk{'s' * (first != last)}: {span}")
     if plan.kept < 0.9995:
         print(f"Cropped to {plan.kept:.1%} of the photo's width to hide the camera shake")
     if settings.shadows.enabled and not any(summary.measured.cloths):
         print("No dark cloth found, so the background was left as it is")
     _list("Manifest lines ignored", listed.bad_lines)
-    _list("In the manifest but not in the folder", listed.missing)
-    _list("More than once in the manifest, used once", listed.duplicates)
+    _list("In the manifest, but there is no such photo", listed.missing)
+    _list("Found more than once, used once", listed.duplicates)
     _list("Not in the manifest, placed by their own time", listed.extras)
+    _list("Damaged or incomplete chunks, used as far as readable", listed.damaged_chunks)
     _list("Damaged photos, left out", summary.measured.unreadable)
     _list("Could not be aligned, position estimated", summary.unaligned)
     _list("Moved too far for the crop, edges filled", plan.filled_edges)
@@ -94,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
             args.output,
             settings,
             manifest=args.manifest,
+            span=Range(args.start, args.end),
             use_cache=not args.no_cache,
             workers=args.workers,
             progress=_Progress(),

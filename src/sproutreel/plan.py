@@ -50,7 +50,7 @@ def make_plan(measured: Measurement, settings: Settings) -> Plan:
         [np.array(s.transform) @ view for s in shots],
         gains,
         view,
-        [shots[i].name for i in sorted(filled)],
+        [shots[i].key for i in sorted(filled)],
         kept,
     )
 

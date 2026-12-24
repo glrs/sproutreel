@@ -83,5 +83,5 @@ def test_several_manifests_are_combined(tmp_path):
 
 
 def test_missing_folder(tmp_path):
-    with pytest.raises(SproutreelError, match="not found"):
+    with pytest.raises(SproutreelError, match="Not found"):
         load_photos(tmp_path / "nope")

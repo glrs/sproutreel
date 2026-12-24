@@ -16,6 +16,24 @@ sproutreel make PHOTOS -o video.mp4
 `PHOTOS` is a folder with JPEG, PNG, TIFF, BMP or WebP photos. The command ends with a summary
 that names every photo that was left out or could not be handled normally.
 
+### Packed chunks
+
+The folder can also hold packed chunks (`.tar.gz`, `.tgz` or `.tar`) with photos and their
+manifest. They are read as they are: nothing is unpacked to disk, and it does not matter in
+which folders the photos are inside the chunk. All chunks in the folder become one video, so
+keep one folder per project. Overlapping chunks are fine; each photo is used once.
+
+To use only a part, name the first and last chunk, date or time. Both are included, and either
+can be left out:
+
+```bash
+sproutreel make CHUNKS -o video.mp4 --from 2026-02-02 --to 2026-02-04T19:50
+sproutreel make CHUNKS -o video.mp4 --from chunk_a.tar.gz --to chunk_f.tar.gz
+sproutreel make chunk_a.tar.gz chunk_c.tar.gz -o video.mp4
+```
+
+### Settings
+
 To change anything, write the example settings to a file, edit it, and use it:
 
 ```bash

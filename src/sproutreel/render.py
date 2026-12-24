@@ -27,9 +27,9 @@ def render_photo(
     # Photo pixels per video pixel. Reading at half size is enough when this is over 2.
     ratio = np.hypot(to_small[0, 0], to_small[1, 0]) * shot.size[0] / small_w
     reduce = max(r for r in _REDUCED if r <= max(ratio, 1))
-    image = cv2.imread(str(photo.path), _REDUCED[reduce])
+    image = cv2.imdecode(np.frombuffer(photo.file.read(), np.uint8), _REDUCED[reduce])
     if image is None:
-        raise SproutreelError(f"Cannot read {photo.path}. It was readable a moment ago.")
+        raise SproutreelError(f"Cannot read {photo.key}. It was readable a moment ago.")
 
     h, w = image.shape[:2]
     fx, fy = w / small_w, h / small_h
