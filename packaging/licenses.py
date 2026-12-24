@@ -12,7 +12,7 @@ import imageio_ffmpeg
 HERE = Path(__file__).parent
 MAC = sys.platform == "darwin"
 PACKAGES = ["sproutreel", "imageio-ffmpeg", "numpy", "opencv-python-headless", "pillow"]
-PACKAGES += ["pyinstaller"] + (["pyobjc-core", "pyobjc-framework-Cocoa"] if MAC else [])
+PACKAGES += ["pyinstaller"] + (["pyobjc-framework-Cocoa"] if MAC else [])
 BUILDER = "https://www.osxexperts.net" if MAC else "https://github.com/BtbN/FFmpeg-Builds"
 
 NOTICE = """\
@@ -59,6 +59,9 @@ def collect(target: Path) -> None:
     (target / "python").mkdir()
     shutil.copyfile(Path(sysconfig.get_path("stdlib"), "LICENSE.txt"), target / "python/LICENSE")
     shutil.copyfile(HERE / "GPL-3.txt", target / "GPL-3.txt")
+    if MAC:  # its package leaves the text out
+        (target / "pyobjc-core").mkdir()
+        shutil.copyfile(HERE / "pyobjc-core-LICENSE.txt", target / "pyobjc-core/LICENSE")
     text = NOTICE.format(
         builder=BUILDER,
         wrapper=distribution("imageio-ffmpeg").version,
