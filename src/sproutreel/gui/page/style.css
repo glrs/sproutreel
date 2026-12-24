@@ -118,6 +118,8 @@ aside { width: var(--panel-width); flex: none; display: flex; flex-direction: co
 .field > .label { margin-bottom: 4px; }
 .field .pair { display: grid; grid-template-columns: 1fr 78px; gap: 10px; align-items: center; }
 .field.check label { display: flex; gap: 8px; align-items: center; }
+.part { margin-top: 16px; padding-left: 12px; border-left: 2px solid var(--line); }
+.part h4 { margin: 0; font-size: 14px; font-weight: 600; }
 .colors { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .tip { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: none; position: relative; }
 .tip::before { content: "i"; display: grid; place-items: center; width: 15px; height: 15px; border: 1.25px solid var(--muted); border-radius: 50%; color: var(--muted); font: 600 10px/1 system-ui, sans-serif; }
@@ -160,6 +162,9 @@ dialog .muted { color: var(--muted); }
 .browser button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; }
 .browser button:hover { background: var(--field); }
 .browser .file { display: block; padding: 4px 8px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser .pick { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; margin: 0; padding: 5px 8px; border-radius: 4px; color: var(--text); cursor: pointer; overflow-wrap: anywhere; }
+.browser .pick:hover { background: var(--field); }
+.browser .pick input { margin: 3px 0 0; }
 .browser .folder::before { content: "▸ "; color: var(--muted); }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; color: var(--muted); }
 .crumbs button { padding: 1px 6px; border: 0; background: none; color: var(--muted); }

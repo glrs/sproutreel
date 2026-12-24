@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 import pytest
 from conftest import Plant, decode, numbered_photo, read_number
+from test_chunks import make_chunk
 
 from sproutreel.errors import SproutreelError
 from sproutreel.gaps import Frame
@@ -325,6 +326,17 @@ def test_browse_and_remember(client, photos):
     assert recall() is None
     client.post("remember", inputs=[str(photos)], settings=asdict(PLAIN), output="")
     assert recall()["inputs"] == [str(photos)]
+
+
+def test_only_the_chosen_chunks_are_opened(client, tmp_path):
+    folder = tmp_path / "chunks"
+    chunks = [make_chunk(folder, list(range(n, n + 3)), tmp_path) for n in (0, 3, 6)]
+    settings = replace(PLAIN, timezone="UTC")
+    assert opened(client, chunks[1], settings)["temp"] == [3, 4, 5]
+    client.post("open", inputs=[str(chunks[2]), str(chunks[0])], settings=asdict(settings))
+    client.wait(2)
+    listed = client.post("photos", settings=asdict(settings))
+    assert listed["temp"] == [0, 1, 2, 6, 7, 8]
 
 
 def test_look_is_kept(client):

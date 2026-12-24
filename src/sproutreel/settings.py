@@ -68,6 +68,9 @@ class Shadows:
     reflections: int = field(default=25, metadata=_range(0, 100))
 
 
+ZONES = ("off", "two", "two-low", "three")
+
+
 @dataclass(frozen=True)
 class Widget:
     """One overlay element. Positions and sizes are fractions of the video's width or height."""
@@ -95,15 +98,25 @@ class Widget:
     height: float = field(default=0.02, metadata=_range(0.005, 1))
     label: str = ""
     bar_color: str = ""  # empty: the same as the text
-    # Color zones. two: good up to `high`, then too high. three: also too low, below `low`.
-    zones: str = field(default="off", metadata=_choice("off", "two", "three"))
+    # fill: the bar is solid up to the value. needle: the bar stays, and a needle points at it.
+    pointer: str = field(default="fill", metadata=_choice("fill", "needle"))
+    numbers: bool = True  # the value as a number
+    ticks: bool = False  # a scale with numbers along the bar
+    # Color zones. two: good, and too high above `high`. two-low: too low below `low`, and good.
+    zones: str = field(default="off", metadata=_choice(*ZONES))
     low: float = 18.0
     high: float = 28.0
-    rh_low: float = 40.0  # the same for humidity, in climate elements
-    rh_high: float = 70.0
     low_color: str = "#4AA3FF"
     good_color: str = "#5CC46B"
     high_color: str = "#F0564A"
+    # The same for the humidity in climate elements
+    rh_bar_color: str = ""
+    rh_zones: str = field(default="off", metadata=_choice(*ZONES))
+    rh_low: float = 40.0
+    rh_high: float = 70.0
+    rh_low_color: str = "#F0564A"
+    rh_good_color: str = "#5CC46B"
+    rh_high_color: str = "#4AA3FF"
 
 
 GAP_USES = ("stitch", "closeup", "fade", "dissolve", "split")

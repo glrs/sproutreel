@@ -7,7 +7,7 @@ import pytest
 from sproutreel.cli import main
 from sproutreel.errors import SproutreelError
 from sproutreel.manifest import Photo
-from sproutreel.overlay import Overlay, readings
+from sproutreel.overlay import Overlay, _own_scale, readings
 from sproutreel.settings import Settings, parse_settings
 
 START = datetime(2025, 9, 20, 22, 30, tzinfo=UTC)
@@ -124,6 +124,8 @@ def test_climate_leaves_out_a_reading_that_no_photo_has(style):
         ("off", 10, (0, 0, 255)),
         ("two", 10, (0, 255, 0)),
         ("two", 35, (255, 0, 0)),
+        ("two-low", 10, (0, 0, 200)),
+        ("two-low", 35, (0, 255, 0)),
         ("three", 10, (0, 0, 200)),
         ("three", 25, (0, 255, 0)),
         ("three", 35, (255, 0, 0)),
@@ -158,3 +160,61 @@ def test_backdrop_surrounds_the_element():
         for b in (0.0, 1.0)
     )  # fmt: skip
     assert (boxed[:, :, 0] > 250).sum() > 2 * (plain[:, :, 0] > 250).sum()
+
+
+def count(frame, color):
+    rgb = frame[:, :, ::-1].reshape(-1, 3).astype(int)
+    return int((np.abs(rgb - color).max(1) < 3).sum())
+
+
+@pytest.mark.parametrize("style", ["linear", "circular"])
+def test_temperature_and_humidity_have_their_own_zones(style):
+    toml = CLIMATE.format(style=style) + (
+        "\nheight=0.05\nzones='two'\nhigh=28\nhigh_color='#ff0000'\nrh_zones='two-low'\n"
+        "rh_low=40\nrh_low_color='#ff8000'\nrh_good_color='#0000ff'"
+    )
+    red, orange, blue = (255, 0, 0), (255, 128, 0), (0, 0, 255)
+    hot_dry = drawn(toml, Photo(None, "x", START, 38.0, 30.0))
+    assert count(hot_dry, red) > 100 and count(hot_dry, orange) > 50
+    assert not count(hot_dry, blue)
+    cool_damp = drawn(toml, Photo(None, "x", START, 20.0, 90.0))
+    assert not count(cool_damp, red) and not count(cool_damp, orange)
+    assert count(cool_damp, blue) > 100
+
+
+@pytest.mark.parametrize("style", ["linear", "circular"])
+def test_needle_moves_and_the_zones_stay(style):
+    toml = (
+        f"[[overlay]]\ntype='gauge'\nstyle='{style}'\npointer='needle'\nzones='three'\n"
+        "numbers=false\nmax=40\nwidth=0.4\nheight=0.1\n"
+        "low_color='#0000ff'\ngood_color='#00ff00'\nhigh_color='#ff0000'"
+    )
+    cold, hot, unknown = (drawn(toml, Photo(None, "x", START, t, None)) for t in (4, 36, None))
+    for frame in (cold, hot, unknown):
+        assert all(count(frame, c) > 200 for c in ((0, 0, 255), (0, 255, 0), (255, 0, 0)))
+    needles = [np.nonzero(frame.min(2) > 250)[1] for frame in (cold, hot, unknown)]
+    assert needles[0].mean() + 20 < needles[1].mean()
+    assert not needles[2].size
+
+
+@pytest.mark.parametrize("style", ["linear", "circular"])
+@pytest.mark.parametrize("pointer", ["fill", "needle"])
+def test_ticks_and_numbers_can_be_combined(style, pointer):
+    ink = []
+    for ticks, numbers in (("false", "false"), ("true", "false"), ("true", "true")):
+        toml = CLIMATE.format(style=style) + (
+            f"\npointer='{pointer}'\nticks={ticks}\nnumbers={numbers}\nx=0.5\ny=0.5\nanchor='center'"
+        )
+        frame = drawn(toml, Photo(None, "x", START, 38.0, 97.0))
+        ink.append(int((frame.max(2) > 200).sum()))
+    assert 0 < ink[0] < ink[1] < ink[2]
+
+
+def test_ticks_are_round_numbers():
+    def ticks(low, high, parts=5):
+        toml = f"[[overlay]]\ntype='gauge'\nmin={low}\nmax={high}"
+        return _own_scale(parse_settings(toml).overlay[0]).ticks(parts)
+
+    assert ticks(10, 35) == [10, 15, 20, 25, 30, 35]
+    assert ticks(0, 100, 2) == [0, 50, 100]
+    assert ticks(-0.3, 0.72) == [-0.25, 0, 0.25, 0.5]

@@ -415,7 +415,10 @@ const loadPhotos = latest(async () => {
   const same = photos.names.indexOf(current);
   app.index = same >= 0 ? same : Math.min(app.index, photos.names.length - 1);
   $("position").max = photos.names.length - 1;
-  const name = baseName(photos.inputs[0]) + (photos.inputs.length > 1 ? " and more" : "");
+  const { inputs } = photos;
+  const name = inputs.length > 1 && inputs.every(isChunk)
+    ? plural(inputs.length, "chunk")
+    : baseName(inputs[0]) + (inputs.length > 1 ? " and more" : "");
   $("source").textContent = `${name}: ${plural(photos.names.length, "photo")}`;
   $("source").title = photos.inputs.join("\n");
   const count =
@@ -603,21 +606,29 @@ const WORDS = {
   "video.preset": { label: "Encoding speed", hint: "Slower makes smaller files that look the same." },
   "widget.size": { percent: true, label: "Text height", step: 0.001, soft: [0.01, 0.15] },
   "widget.color": { label: "Text color", color: true },
-  "widget.bar_color": { label: "Bar color", color: true },
   "widget.backdrop": { percent: true, label: "Box behind it", step: 0.01, hint: "Makes the element easier to read on a busy or bright picture. 0 shows no box." },
   "widget.backdrop_color": { label: "Box color", color: true },
-  "widget.zones": {
-    label: "Color zones",
-    options: { off: "Off", two: "Good and too high", three: "Too low, good and too high" },
-    hint: "The bar takes the color of the zone that the reading is in.",
+  "widget.pointer": {
+    label: "Shows the value with",
+    options: { fill: "Filled bar", needle: "Needle" },
+    hint: "With a needle, the bar always shows all its color zones.",
   },
-  "widget.low": { label: "Too low below", plain: true },
-  "widget.high": { label: "Too high above", plain: true },
-  "widget.rh_low": { label: "Humidity: too low below", plain: true },
-  "widget.rh_high": { label: "Humidity: too high above", plain: true },
-  "widget.low_color": { label: "Too low", color: true },
-  "widget.good_color": { label: "Good", color: true },
-  "widget.high_color": { label: "Too high", color: true },
+  "widget.numbers": { label: "Value as a number" },
+  "widget.ticks": { label: "Scale with ticks" },
+  // The settings of the humidity in a combined gauge have the same names, after "rh_".
+  ...Object.fromEntries(["widget.", "widget.rh_"].flatMap((start) => Object.entries({
+    zones: {
+      label: "Color zones",
+      options: { off: "Off", two: "Good, too high", "two-low": "Too low, good", three: "Too low, good, too high" },
+      hint: "A filled bar takes the color of the zone that the value is in.",
+    },
+    low: { label: "Too low below", plain: true },
+    high: { label: "Too high above", plain: true },
+    bar_color: { label: "Bar color", color: true },
+    low_color: { label: "Too low", color: true },
+    good_color: { label: "Good", color: true },
+    high_color: { label: "Too high", color: true },
+  }).map(([name, words]) => [start + name, words]))),
   "widget.opacity": { percent: true, label: "Opacity", step: 0.01 },
   "widget.text": { label: "Text" },
   "widget.value": { label: "Shows", options: { temp: "Temperature", rh: "Humidity" } },
@@ -842,8 +853,8 @@ function widgetName(widget) {
 
 // What a gauge starts with, by what it shows.
 const READINGS = {
-  temp: { label: "Temperature", text: "{temp:.1f} °C", min: 10, max: 35, low: 18, high: 28 },
-  rh: { label: "Humidity", text: "{rh:.0f} %", min: 0, max: 100, low: 40, high: 70 },
+  temp: { label: "Temperature", text: "{temp:.1f} °C", min: 10, max: 35, low: 18, high: 28, low_color: "#4AA3FF", high_color: "#F0564A" },
+  rh: { label: "Humidity", text: "{rh:.0f} %", min: 0, max: 100, low: 40, high: 70, low_color: "#F0564A", high_color: "#4AA3FF" },
 };
 
 const NEW = {
@@ -920,7 +931,7 @@ function widgetFields(i) {
   const widget = app.settings.overlay[i];
   const specs = Object.fromEntries(app.start.schema.widget.map((s) => [s.name, s]));
   const make = (name, after) =>
-    field(specs[name], `widget.${name}`, name === "bar_color" ? widget.bar_color || widget.color : widget[name], (value) => {
+    field(specs[name], `widget.${name}`, name.endsWith("bar_color") ? widget[name] || widget.color : widget[name], (value) => {
       if (name === "anchor") setAnchor(i, value);
       else if (name === "value") setReading(widget, value);
       else widget[name] = value;
@@ -965,23 +976,34 @@ function widgetFields(i) {
       parts.push(h("p", { class: "about" }, `${only} known for these photos, so ${has(temp) || has(rh) ? "the other is left out" : "nothing is drawn"}.`));
     }
   }
-  if (gauge || climate) {
-    parts.push(half("min", "max"), make("label"));
-  }
+  /** Zones, limits and colors of one bar. `p` is what the names of its settings start with. */
+  const zones = (p) => {
+    const kind = widget[`${p}zones`];
+    const low = kind === "two-low" || kind === "three";
+    const high = kind === "two" || kind === "three";
+    const colors = kind === "off"
+      ? [make(`${p}bar_color`)]
+      : [low && make(`${p}low_color`), make(`${p}good_color`), high && make(`${p}high_color`)];
+    return [
+      make(`${p}zones`, showPanel),
+      (low || high) && h("div", { class: "half" }, low && make(`${p}low`), high && make(`${p}high`)),
+      h("div", { class: "colors" }, colors),
+    ];
+  };
+  const part = (title, ...content) =>
+    h("div", { class: "part", role: "group", "aria-label": title }, h("h4", {}, title), ...content);
+  if (gauge || climate) parts.push(make("label"), make("pointer"), half("numbers", "ticks"));
   if (!climate) parts.push(text);
+  if (gauge) parts.push(half("min", "max"), ...zones(""));
+  if (climate) {
+    parts.push(part("Temperature", half("min", "max"), ...zones("")), part("Humidity", ...zones("rh_")));
+  }
   parts.push(make("size"));
   if (gauge || climate) {
     parts.push(make("width"));
     if (widget.style === "linear") parts.push(make("height"));
-    parts.push(make("zones", showPanel));
-    if (widget.zones !== "off") {
-      const three = widget.zones === "three";
-      parts.push(three ? half("low", "high") : make("high"));
-      if (climate) parts.push(three ? half("rh_low", "rh_high") : make("rh_high"));
-      parts.push(h("div", { class: "colors" }, three && make("low_color"), make("good_color"), make("high_color")));
-    }
   }
-  parts.push(h("div", { class: "colors" }, make("color"), (gauge || climate) && widget.zones === "off" && make("bar_color")));
+  parts.push(make("color"));
   parts.push(make("opacity"), make("backdrop", () => toggleBox()));
   const box = make("backdrop_color");
   const toggleBox = () => (box.hidden = !widget.backdrop);
@@ -1210,12 +1232,24 @@ function dialog(title, content, buttons) {
   return { fail, main: row[row.length - 1] };
 }
 
-/** Folders of this computer. The browser's own file window cannot tell where a folder is. */
-function fileBrowser(kind, start, { onfolder, onfile }) {
+/**
+ * Folders of this computer. The browser's own file window cannot tell where a folder is.
+ * With `picked`, a set of paths, files are ticked instead of opened.
+ */
+function fileBrowser(kind, start, { onfolder, onfile, picked }) {
   const crumbs = h("nav", { class: "crumbs", "aria-label": "Folder" });
   const places = h("div", {});
   const list = h("div", {});
   const node = [crumbs, h("div", { class: "browser" }, places, list)];
+  const pickable = (path, f) => {
+    const box = h("input", { type: "checkbox", checked: picked.has(path) });
+    box.addEventListener("change", () => {
+      if (box.checked) picked.add(path);
+      else picked.delete(path);
+      onfile(path);
+    });
+    return h("label", { class: "pick" }, box, h("span", {}, f.name), h("span", { class: "muted" }, fileSize(f.bytes)));
+  };
   async function show(path) {
     const data = await api("browse", { path, kind });
     const link = (target, name, style) =>
@@ -1229,8 +1263,8 @@ function fileBrowser(kind, start, { onfolder, onfile }) {
     crumbs.lastChild.setAttribute("aria-current", "true");
     places.replaceChildren(...data.places.map((p) => link(p.path, p.name)));
     const files = data.files.map((f) =>
-      onfile
-        ? h("button", { type: "button", onclick: () => onfile(join(data.path, f.name)) }, f.name)
+      picked ? pickable(join(data.path, f.name), f)
+        : onfile ? h("button", { type: "button", onclick: () => onfile(join(data.path, f.name)) }, f.name)
         : h("span", { class: "file", title: f.name }, f.name),
     );
     if (data.photos) files.unshift(h("span", { class: "file" }, plural(data.photos, "loose photo")));
@@ -1245,6 +1279,14 @@ function fileBrowser(kind, start, { onfolder, onfile }) {
   return node;
 }
 
+function fileSize(bytes) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  return `${Math.ceil(bytes / 1000)} kB`;
+}
+
+const isChunk = (path) => /\.(tar\.gz|tgz|tar)$/i.test(path);
+
 const parent = (path) => path.replace(/\/[^/]*\/?$/, "") || "/";
 
 function chooseField(label, value, hint) {
@@ -1255,26 +1297,32 @@ function chooseField(label, value, hint) {
 
 function openDialog() {
   const { source } = app;
-  let folder = source.inputs[0];
-  const found = h("p", { class: "muted" });
-  const several = source.inputs.length > 1;
+  const now = source.inputs[0];
+  const found = h("p", { class: "muted", role: "status" });
   const from = chooseField("From (optional)", source.from || "");
   const to = chooseField("To (optional)", source.to || "");
-  // Several chunks can only be named on the command line. Browsing replaces them.
-  let inputs = several ? source.inputs : null;
-  let first = true;
-  const browser = fileBrowser("photos", folder ? (/\.(tar\.gz|tgz|tar)$/i.test(folder) ? parent(folder) : folder) : app.start.home, {
+  const picked = new Set(source.inputs.filter(isChunk));
+  let folder = null;
+  const describe = () => {
+    const holds = [];
+    if (folder.photos) holds.push(plural(folder.photos, "photo"));
+    if (folder.files.length) holds.push(plural(folder.files.length, "chunk"));
+    if (picked.size) found.textContent = `Only ${picked.size === 1 ? "the ticked chunk" : "the ticked chunks"} will be opened.`;
+    else if (!holds.length) found.textContent = "This folder holds no photos or chunks. Open the one that does.";
+    else found.textContent = `This folder holds ${holds.join(" and ")}.${folder.files.length ? " Tick a chunk to open only that." : ""}`;
+    box.main.textContent = picked.size ? `Open ${plural(picked.size, "chunk")}` : "Open this folder";
+    box.main.disabled = !picked.size && !holds.length;
+  };
+  const start = now ? (isChunk(now) ? parent(now) : now) : app.start.home;
+  const browser = fileBrowser("photos", start, {
+    picked,
+    onfile: describe,
     onfolder: (data) => {
-      if (!first || !several) inputs = [data.path];
-      first = false;
-      folder = data.path;
-      const parts = [];
-      if (data.photos) parts.push(plural(data.photos, "photo"));
-      if (data.files.length) parts.push(plural(data.files.length, "chunk"));
-      found.textContent = parts.length
-        ? `This folder holds ${parts.join(" and ")}.`
-        : "This folder holds no photos or chunks. Open the one that does.";
-      box.main.disabled = !parts.length && inputs.length === 1;
+      folder = data;
+      // Only what can be seen in the list stays ticked.
+      const here = new Set(data.files.map((f) => join(data.path, f.name)));
+      for (const path of picked) if (!here.has(path)) picked.delete(path);
+      describe();
     },
   });
   const box = dialog(
@@ -1290,7 +1338,12 @@ function openDialog() {
       {
         label: "Open this folder",
         primary: true,
-        run: () => openPhotos({ inputs, from: from.input.value.trim(), to: to.input.value.trim() }),
+        run: () =>
+          openPhotos({
+            inputs: picked.size ? [...picked].sort() : [folder.path],
+            from: from.input.value.trim(),
+            to: to.input.value.trim(),
+          }),
       },
     ],
   );
@@ -1391,10 +1444,8 @@ function makeDialog() {
 }
 
 function finished(result) {
-  const megabytes = result.bytes / 1e6;
-  const size = megabytes >= 1 ? `${Math.round(megabytes)} MB` : `${Math.ceil(result.bytes / 1000)} kB`;
   const lines = [
-    `${plural(result.frames, "frame")}, ${clock(result.seconds)}, ${result.width}×${result.height}, ${size}.`,
+    `${plural(result.frames, "frame")}, ${clock(result.seconds)}, ${result.width}×${result.height}, ${fileSize(result.bytes)}.`,
   ];
   if (result.kept < 0.9995) lines.push(`Cropped to ${(result.kept * 100).toFixed(1)} % of the photo's width to hide the camera shake.`);
   if (result.unaligned) lines.push(`${plural(result.unaligned, "photo")} could not be aligned, so their position is estimated.`);

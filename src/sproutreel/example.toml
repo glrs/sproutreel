@@ -81,7 +81,10 @@ show_time = true     # say how much time is missing, in a close-up or fade
 # color = "#FFFFFF"
 # opacity = 0.9
 # bar_color = ""       # empty: the same as color
-# zones = "three"      # "off", "two" (good, too high) or "three" (also too low)
+# pointer = "fill"     # or "needle", which leaves the bar as it is and points at the value
+# numbers = true       # the value as a number
+# ticks = false        # a scale along the bar
+# zones = "three"      # "off", "two" (good, too high), "two-low" (too low, good) or "three"
 # low = 18
 # high = 28
 # low_color = "#4AA3FF"
@@ -91,7 +94,8 @@ show_time = true     # say how much time is missing, in a close-up or fade
 # backdrop_color = "#000000"
 
 # Temperature and humidity in one element. A reading that no photo has is left out.
-# min, max, low and high are for the temperature, rh_low and rh_high for the humidity.
+# The settings above are for the temperature. The humidity always goes from 0 to 100 and has its
+# own rh_zones, rh_low, rh_high, rh_bar_color, rh_low_color, rh_good_color and rh_high_color.
 
 # [[overlay]]
 # type = "climate"
@@ -100,7 +104,9 @@ show_time = true     # say how much time is missing, in a close-up or fade
 # max = 35
 # zones = "two"
 # high = 28
-# rh_high = 70
+# rh_zones = "two-low"
+# rh_low = 40
+# rh_low_color = "#F0564A"
 # x = 0.97
 # y = 0.97
 # anchor = "bottom-right"

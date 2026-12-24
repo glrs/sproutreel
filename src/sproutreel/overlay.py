@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import string
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import datetime
 from functools import lru_cache
 from importlib import resources
@@ -19,20 +20,56 @@ from .settings import Settings, Widget
 
 MISSING = "–"
 _SMOOTH = 4  # gauges are drawn this much larger and scaled down, for smooth edges
+TICK_SIZE = 0.7  # of the text height
 _FAINT = 80  # opacity, up to 255, of the part of a gauge above the value
 
 
 @dataclass(frozen=True)
 class _Scale:
-    """The ends of a gauge, and where its good zone starts and ends."""
+    """The ends of a gauge, and its color zones."""
 
     min: float
     max: float
+    zones: str
     low: float
     high: float
+    colors: tuple[str, str, str]  # too low, good, too high
+    plain: str  # without zones
 
     def part(self, value: float) -> float:
         return min(max((value - self.min) / (self.max - self.min), 0.0), 1.0)
+
+    def bands(self) -> list[tuple[float, float, str]]:
+        """Start, end and color of every zone, as parts of the gauge."""
+        if self.zones == "off":
+            return [(0.0, 1.0, self.plain)]
+        low = self.part(self.low) if self.zones in ("two-low", "three") else 0.0
+        high = max(low, self.part(self.high)) if self.zones in ("two", "three") else 1.0
+        ends = ((0.0, low), (low, high), (high, 1.0))
+        return [(a, b, color) for (a, b), color in zip(ends, self.colors, strict=True) if b > a]
+
+    def color(self, value: float) -> str:
+        if self.zones == "off":
+            return self.plain
+        if self.zones in ("two-low", "three") and value < self.low:
+            return self.colors[0]
+        return self.colors[2 if self.zones in ("two", "three") and value > self.high else 1]
+
+    def ticks(self, parts: int = 5) -> list[float]:
+        """Round numbers that divide the gauge into about this many parts."""
+        rough = (self.max - self.min) / parts
+        power = 10.0 ** math.floor(math.log10(rough))
+        step = next(power * m for m in (1, 2, 2.5, 5, 10) if power * m >= rough * 0.999)
+        first = math.ceil(self.min / step - 1e-6)
+        last = math.floor(self.max / step + 1e-6)
+        return [round(i * step, 9) + 0.0 for i in range(first, last + 1)]
+
+
+@dataclass(frozen=True)
+class _Meter:
+    value: float | None
+    scale: _Scale
+    number: Image.Image | None
 
 
 class _Fields(string.Formatter):
@@ -80,10 +117,10 @@ class Overlay:
         for widget in settings.overlay:
             if widget.type in ("gauge", "climate") and widget.max <= widget.min:
                 raise SproutreelError("Settings: a gauge's 'max' must be larger than its 'min'")
-            if widget.zones == "three" and (
-                widget.high < widget.low
-                or (widget.type == "climate" and widget.rh_high < widget.rh_low)
-            ):
+            zones = [(widget.zones, widget.low, widget.high)]
+            if widget.type == "climate":
+                zones.append((widget.rh_zones, widget.rh_low, widget.rh_high))
+            if any(zone == "three" and high < low for zone, low, high in zones):
                 raise SproutreelError("Settings: a gauge's 'high' must not be below its 'low'")
             try:
                 for color in _colors(widget):
@@ -136,67 +173,48 @@ class Overlay:
         return tile
 
     def _gauge(self, widget: Widget, photo: Photo) -> Image.Image:
-        number = self._text_tile(widget, self._text(widget, photo), widget.size)
-        # Room for the widest number, so nothing moves when it gets longer or shorter.
-        ends = [replace(photo, **{widget.value: end}) for end in (widget.min, widget.max)]
-        room = self._widest(widget, [self._text(widget, p) for p in ends])
-        scale = _Scale(widget.min, widget.max, widget.low, widget.high)
-        meter = (getattr(photo, widget.value), scale, number)
-        return self._meters(widget, [meter], room)
+        number, room = None, 0
+        if widget.numbers:
+            number = self._text_tile(widget, self._text(widget, photo), widget.size)
+            # Room for the widest number, so nothing moves when it gets longer or shorter.
+            ends = [replace(photo, **{widget.value: end}) for end in (widget.min, widget.max)]
+            room = self._widest(widget, [self._text(widget, p) for p in ends])
+        value = getattr(photo, widget.value)
+        return self._meters(widget, [_Meter(value, _own_scale(widget), number)], room)
 
     def _climate(self, widget: Widget, photo: Photo) -> Image.Image | None:
         """Temperature and humidity together. A reading that no photo has is left out."""
+        humidity = _Scale(
+            0,
+            100,
+            widget.rh_zones,
+            widget.rh_low,
+            widget.rh_high,
+            (widget.rh_low_color, widget.rh_good_color, widget.rh_high_color),
+            widget.rh_bar_color or widget.color,
+        )
         meters, texts = [], []
         for name, form, scale in (
-            ("temp", "{:.1f} °C", _Scale(widget.min, widget.max, widget.low, widget.high)),
-            ("rh", "{:.0f} %", _Scale(0, 100, widget.rh_low, widget.rh_high)),
+            ("temp", "{:.1f} °C", _own_scale(widget)),
+            ("rh", "{:.0f} %", humidity),
         ):
             if name not in self.readings:
                 continue
-            value = getattr(photo, name)
-            text = _Fields().format(form, value)
-            meters.append((value, scale, self._text_tile(widget, text, widget.size)))
-            texts += [form.format(scale.min), form.format(scale.max)]
+            value, number = getattr(photo, name), None
+            if widget.numbers:
+                number = self._text_tile(widget, _Fields().format(form, value), widget.size)
+                texts += [form.format(scale.min), form.format(scale.max)]
+            meters.append(_Meter(value, scale, number))
         return self._meters(widget, meters, self._widest(widget, texts)) if meters else None
 
     def _widest(self, widget: Widget, texts: Iterable[str]) -> int:
         tiles = [self._text_tile(widget, text, widget.size) for text in texts]
         return max((tile.width for tile in tiles if tile), default=0)
 
-    def _meters(
-        self,
-        widget: Widget,
-        meters: list[tuple[float | None, _Scale, Image.Image | None]],
-        room: int,
-    ) -> Image.Image:
+    def _meters(self, widget: Widget, meters: list[_Meter], room: int) -> Image.Image:
         """Bars below each other, or rings inside each other, with their numbers and heading."""
-        numbers = [number for _, _, number in meters if number]
-        if widget.style == "circular":
-            side = max(8, round(widget.width * self.width))
-            body = Image.new("RGBA", (side, side), _clear(widget.color))
-            thick = max(2, side // 12)
-            for i, (value, scale, _) in enumerate(meters):
-                inset = round(1.6 * thick * i)
-                ring = self._shape(widget, value, scale, side - 2 * inset, None, thick)
-                body.alpha_composite(ring, (inset, inset))
-            top = (side - sum(n.height for n in numbers)) // 2
-            for number in numbers:
-                _put(body, number, (side - number.width) // 2, top)
-                top += number.height
-        else:
-            w = max(8, round(widget.width * self.width))
-            h = max(4, round(widget.height * self.height))
-            gap = round(widget.size * self.height / 2)
-            line = max([h, *(n.height for n in numbers)])
-            apart = gap // 2
-            size = (w + (gap + room if numbers else 0), len(meters) * (line + apart) - apart)
-            size = (max([size[0], *(w + gap + n.width for n in numbers)]), size[1])
-            body = Image.new("RGBA", size, _clear(widget.color))
-            for i, (value, scale, number) in enumerate(meters):
-                top = i * (line + apart)
-                _put(body, self._shape(widget, value, scale, w, h), 0, top + (line - h) // 2)
-                if number:
-                    _put(body, number, w + gap, top + (line - number.height) // 2)
+        draw = self._dial if widget.style == "circular" else self._bars
+        body = draw(widget, meters, room)
         heading = self._text_tile(widget, widget.label, widget.size)
         if not heading:
             return body
@@ -207,32 +225,174 @@ class Overlay:
             _put(tile, part, left, top)
         return tile
 
-    def _shape(
+    def _tick_tiles(
+        self, widget: Widget, scale: _Scale, parts: int = 5
+    ) -> list[tuple[float, Image.Image]]:
+        """Where each tick is along the gauge, and its label."""
+        return [
+            (scale.part(t), self._text_tile(widget, f"{t:g}", TICK_SIZE * widget.size))
+            for t in scale.ticks(parts)
+        ]
+
+    def _dial(self, widget: Widget, meters: list[_Meter], room: int) -> Image.Image:
+        side = max(8, round(widget.width * self.width))
+        thick = max(2, side // 12)
+        needle = widget.pointer == "needle"
+        # The first ring has its labels outside. A second one has them inside, where few fit.
+        ticks = [
+            self._tick_tiles(widget, m.scale, 2 if i else 5) if widget.ticks else []
+            for i, m in enumerate(meters)
+        ]
+        mark = max(1, thick // 3)
+        margin = max((max(t.size) for _, t in ticks[0]), default=0)
+        margin += 2 * mark if margin else 0
+        middle = margin + side / 2
+
+        numbers = [m.number for m in meters if m.number]
+        below = needle or (len(meters) > 1 and widget.ticks)
+        if below:  # out of the way of the needle and the inner labels
+            top = round(middle + (0.5 if len(meters) > 1 else 0.36) * side / 2)
+        else:
+            top = round(middle - sum(n.height for n in numbers) / 2)
+        width = side + 2 * margin
+        height = max(width, top + sum(n.height for n in numbers))
+        body = Image.new("RGBA", (max(width, room), height), _clear(widget.color))
+        left = (body.width - width) // 2
+        middle_x = left + middle
+
+        def spot(part: float, radius: float) -> tuple[float, float]:
+            angle = math.radians(135 + 270 * part)
+            return middle_x + radius * math.cos(angle), middle + radius * math.sin(angle)
+
+        lines: list[tuple[tuple[float, float], tuple[float, float], float]] = []
+        needles = []
+        for i, meter in enumerate(meters):
+            inset = round(1.6 * thick * i)
+            ring = self._shape(widget, meter, side - 2 * inset, None, thick)
+            _put(body, ring, left + margin + inset, margin + inset)
+            outer = side / 2 - inset
+            edge, way = (outer, 1) if i == 0 else (outer - thick, -1)
+            for part, label in ticks[i]:
+                lines.append((spot(part, edge), spot(part, edge + way * mark), mark / 2))
+                away = edge + way * (2 * mark + max(label.size) / 2)
+                x, y = spot(part, away)
+                _put(body, label, round(x - label.width / 2), round(y - label.height / 2))
+            if needle and meter.value is not None:
+                needles.append((meter.scale.part(meter.value), outer - 0.6 * thick))
+        self._lines(body, lines, widget.color)
+        for part, length in needles[::-1]:  # the longest on top
+            self._needle(body, widget, (middle_x, middle), spot(part, length), thick)
+        for number in numbers:
+            _put(body, number, round(middle_x - number.width / 2), top)
+            top += number.height
+        return body
+
+    def _bars(self, widget: Widget, meters: list[_Meter], room: int) -> Image.Image:
+        w = max(8, round(widget.width * self.width))
+        h = max(4, round(widget.height * self.height))
+        gap = round(widget.size * self.height / 2)
+        ticks = [self._tick_tiles(widget, m.scale) if widget.ticks else [] for m in meters]
+        mark = max(2, h // 3)
+        # Labels and needles can stick out at both ends of the bar.
+        side = max((t.width // 2 for tiles in ticks for _, t in tiles), default=0)
+        rise = 0
+        if widget.pointer == "needle":
+            rise = max(2, round(0.4 * h))
+            side = max(side, rise)
+        numbers = [m.number for m in meters if m.number]
+        line = max([h + 2 * rise, *(n.height for n in numbers)])
+        under = max((t.height for tiles in ticks for _, t in tiles), default=0)
+        # The labels start below the bar, which may be less high than the number beside it.
+        row = max(line, (line + h) // 2 + max(rise, mark if under else 0) + under)
+        apart = gap // 2
+        room = max([room, *(n.width for n in numbers)]) if numbers else 0
+        beside = w + side + max(side, gap)
+        size = (beside + room if numbers else w + 2 * side, len(meters) * (row + apart) - apart)
+        body = Image.new("RGBA", size, _clear(widget.color))
+        lines = []
+        for i, meter in enumerate(meters):
+            top = i * (row + apart)
+            bar = top + (line - h) // 2
+            _put(body, self._shape(widget, meter, w, h), side, bar)
+            for part, label in ticks[i]:
+                x = side + part * w
+                lines.append(((x, bar + h), (x, bar + h + mark), max(1, mark / 3)))
+                _put(body, label, round(x - label.width / 2), bar + h + max(rise, mark))
+            if widget.pointer == "needle" and meter.value is not None:
+                x = side + meter.scale.part(meter.value) * w
+                self._marker(body, widget, x, bar - rise, bar + h + rise)
+            if meter.number:
+                _put(body, meter.number, beside, top + (line - meter.number.height) // 2)
+        self._lines(body, lines, widget.color)
+        return body
+
+    def _lines(self, body: Image.Image, lines: list, color: str) -> None:
+        if not lines:
+            return
+        alpha = Image.new("L", (body.width * _SMOOTH, body.height * _SMOOTH), 0)
+        pen = ImageDraw.Draw(alpha)
+        for start, end, width in lines:
+            points = [(x * _SMOOTH, y * _SMOOTH) for x, y in (start, end)]
+            pen.line(points, fill=255, width=max(1, round(width * _SMOOTH)))
+        self._stamp(body, alpha, color)
+
+    def _stamp(self, body: Image.Image, alpha: Image.Image, color: str) -> None:
+        tile = Image.new("RGBA", body.size, _clear(color))
+        tile.putalpha(alpha.resize(body.size, Image.Resampling.BOX))
+        body.alpha_composite(tile)
+
+    def _needle(
         self,
+        body: Image.Image,
         widget: Widget,
-        value: float | None,
-        scale: _Scale,
-        w: int,
-        h: int | None = None,
-        thick: int = 0,
-    ) -> Image.Image:
-        """A faint full bar, with the part up to the value drawn solid. Without `h`: a ring."""
-        big = (w * _SMOOTH, (h or w) * _SMOOTH)
-        part = None if value is None else scale.part(value)
-        plain = widget.bar_color or widget.color
-        bands = [(0.0, 1.0, plain)]
-        if widget.zones != "off":
-            low = scale.part(scale.low) if widget.zones == "three" else 0.0
-            high = max(low, scale.part(scale.high))
-            bands = [
-                (0.0, low, widget.low_color),
-                (low, high, widget.good_color),
-                (high, 1.0, widget.high_color),
+        hub: tuple[float, float],
+        tip: tuple[float, float],
+        thick: int,
+    ) -> None:
+        """A needle with a dark rim, so that it can be told from what is behind it."""
+        length = math.hypot(tip[0] - hub[0], tip[1] - hub[1])
+        ahead = ((tip[0] - hub[0]) / length, (tip[1] - hub[1]) / length)
+        rim = max(1.0, thick / 8)
+        for extra, color in ((rim, "#000000"), (0.0, widget.color)):
+            alpha = Image.new("L", (body.width * _SMOOTH, body.height * _SMOOTH), 0)
+            pen = ImageDraw.Draw(alpha)
+            wide, narrow, knob = 0.26 * thick + extra, 0.08 * thick + extra, 0.5 * thick + extra
+            end = (tip[0] + ahead[0] * extra, tip[1] + ahead[1] * extra)
+            corners = [
+                (hub[0] - ahead[1] * wide, hub[1] + ahead[0] * wide),
+                (end[0] - ahead[1] * narrow, end[1] + ahead[0] * narrow),
+                (end[0] + ahead[1] * narrow, end[1] - ahead[0] * narrow),
+                (hub[0] + ahead[1] * wide, hub[1] - ahead[0] * wide),
             ]
-            if value is not None:
-                too_low = widget.zones == "three" and value < scale.low
-                plain = widget.high_color if value > scale.high else widget.good_color
-                plain = widget.low_color if too_low else plain
+            pen.polygon([(x * _SMOOTH, y * _SMOOTH) for x, y in corners], fill=255)
+            box = (hub[0] - knob, hub[1] - knob, hub[0] + knob, hub[1] + knob)
+            pen.ellipse([edge * _SMOOTH for edge in box], fill=255)
+            self._stamp(body, alpha, color)
+
+    def _marker(
+        self, body: Image.Image, widget: Widget, x: float, top: float, bottom: float
+    ) -> None:
+        """The needle of a bar: an upright line across it."""
+        half = max(1.0, (bottom - top) / 14)
+        for extra, color in ((max(1.0, half / 1.5), "#000000"), (0.0, widget.color)):
+            alpha = Image.new("L", (body.width * _SMOOTH, body.height * _SMOOTH), 0)
+            box = (x - half - extra, top, x + half + extra, bottom)
+            ImageDraw.Draw(alpha).rounded_rectangle(
+                [edge * _SMOOTH for edge in box], half * _SMOOTH, fill=255
+            )
+            self._stamp(body, alpha, color)
+
+    def _shape(
+        self, widget: Widget, meter: _Meter, w: int, h: int | None = None, thick: int = 0
+    ) -> Image.Image:
+        """A bar, or without `h` a ring, in the colors of its zones.
+
+        With a needle all of it is solid. Without, only the part up to the value is, in the
+        color of the zone that the value is in.
+        """
+        big = (w * _SMOOTH, (h or w) * _SMOOTH)
+        value, scale = meter.value, meter.scale
+        needle = widget.pointer == "needle"
 
         def draw(image: Image.Image, start: float, end: float, fill: object) -> None:
             pen = ImageDraw.Draw(image)
@@ -243,18 +403,18 @@ class Overlay:
             else:
                 pen.rectangle((round(big[0] * start), 0, round(big[0] * end), big[1]), fill=fill)
 
-        color = Image.new("RGB", big, ImageColor.getrgb(plain)[:3])
-        for start, end, name in bands:
-            if end > start:
-                draw(color, start, end, ImageColor.getrgb(name)[:3])
+        color = Image.new("RGB", big, ImageColor.getrgb(scale.colors[1])[:3])
+        for start, end, name in scale.bands():
+            draw(color, start, end, ImageColor.getrgb(name)[:3])
         alpha = Image.new("L", big, 0)
+        strength = 255 if needle else _FAINT
         if h is None:
-            draw(alpha, 0, 1, _FAINT)
+            draw(alpha, 0, 1, strength)
         else:
             ImageDraw.Draw(alpha).rounded_rectangle(
-                (0, 0, big[0] - 1, big[1] - 1), big[1] // 2, fill=_FAINT
+                (0, 0, big[0] - 1, big[1] - 1), big[1] // 2, fill=strength
             )
-        if part:
+        if not needle and value is not None and (part := scale.part(value)):
             solid = Image.new("L", big, 0)
             if h is None:
                 draw(solid, 0, part, 255)
@@ -263,7 +423,7 @@ class Overlay:
                 ImageDraw.Draw(solid).rounded_rectangle(
                     (0, 0, end, big[1] - 1), big[1] // 2, fill=255
                 )
-            color.paste(ImageColor.getrgb(plain)[:3], mask=solid)
+            color.paste(ImageColor.getrgb(scale.color(value))[:3], mask=solid)
             alpha.paste(255, mask=solid)
         size = (w, h or w)
         tile = color.resize(size, Image.Resampling.BOX).convert("RGBA")
@@ -304,19 +464,21 @@ class Overlay:
         area[:] = np.rint(area * (1 - alpha) + pixels[:, :, 2::-1] * alpha).astype(np.uint8)
 
 
+def _own_scale(widget: Widget) -> _Scale:
+    return _Scale(
+        widget.min,
+        widget.max,
+        widget.zones,
+        widget.low,
+        widget.high,
+        (widget.low_color, widget.good_color, widget.high_color),
+        widget.bar_color or widget.color,
+    )
+
+
 def _colors(widget: Widget) -> list[str]:
-    return [
-        color
-        for color in (
-            widget.color,
-            widget.bar_color,
-            widget.backdrop_color,
-            widget.low_color,
-            widget.good_color,
-            widget.high_color,
-        )
-        if color
-    ]
+    names = [f.name for f in fields(widget) if f.name == "color" or f.name.endswith("_color")]
+    return [color for name in names if (color := getattr(widget, name))]
 
 
 def _clear(color: str) -> tuple[int, int, int, int]:
