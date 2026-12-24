@@ -11,6 +11,8 @@ from .align import corner_shift
 from .measure import Measurement, Shot
 from .settings import Settings
 
+TOO_DARK = 0.2  # share of the usual light below which a photo shows nothing useful
+
 
 @dataclass
 class Plan:
@@ -120,6 +122,17 @@ def _largest_view(
             best, center = float(scale[k]), grid[k]
         span = span / 2
     return (1.0, np.array([w / 2, h / 2])) if best > 1 - 1e-9 else (max(best, 0.0), center)
+
+
+def find_dark(shots: list[Shot], window: int) -> set[int]:
+    """Photos that are almost black although most of their neighbours are not."""
+    levels = np.array([s.level for s in shots])
+    half = window // 2
+    return {
+        i
+        for i, level in enumerate(levels)
+        if level < TOO_DARK * np.median(levels[max(0, i - half) : i + half + 1])
+    }
 
 
 def _gains(shots: list[Shot], window: int) -> list[float]:

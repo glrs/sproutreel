@@ -47,6 +47,15 @@ class Brightness:
     enabled: bool = True
     # Number of neighbouring photos that decide what the brightness should be.
     window: int = field(default=15, metadata=_range(3, 999))
+    # Leave out single photos that are almost black, such as when the light failed.
+    skip_dark: bool = True
+
+
+@dataclass(frozen=True)
+class Noise:
+    enabled: bool = True
+    # Each frame is averaged with its neighbours, up to this many photos together.
+    photos: int = field(default=5, metadata=_range(3, 15))
 
 
 @dataclass(frozen=True)
@@ -55,6 +64,8 @@ class Shadows:
     strength: float = field(default=1.0, metadata=_range(0, 1))
     # How much brighter than the bare cloth (in tones of 0-255) something must be to stay.
     contrast: int = field(default=10, metadata=_range(1, 100))
+    # Wide, soft light spots on the cloth are darkened up to this much above the bare cloth.
+    reflections: int = field(default=25, metadata=_range(0, 100))
 
 
 @dataclass(frozen=True)
@@ -90,6 +101,7 @@ class Settings:
     video: Video = field(default_factory=Video)
     stabilize: Stabilize = field(default_factory=Stabilize)
     brightness: Brightness = field(default_factory=Brightness)
+    noise: Noise = field(default_factory=Noise)
     shadows: Shadows = field(default_factory=Shadows)
     overlay: tuple[Widget, ...] = ()
 

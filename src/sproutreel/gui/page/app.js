@@ -109,6 +109,7 @@ const app = {
   job: null,
   jobsEnded: null,
   version: 0,
+  shownFor: "", // the choice() that app.photos belongs to
   measured: [],
   declined: false, // the person stopped measuring, so do not start it again unasked
   openedBefore: null, // the source to go back to if the new one cannot be opened
@@ -132,11 +133,18 @@ const remember = later(() => {
   api("remember", { ...app.source, output: app.output, settings: app.settings }).catch(() => {});
 }, 600);
 
+/** The settings that decide which photos are in the video. */
+function choice() {
+  const { stabilize, brightness } = app.settings;
+  return JSON.stringify([stabilize.enabled, brightness.skip_dark, brightness.window]);
+}
+
 /** Call after every change of a setting. */
 function changed({ overlayOnly = false } = {}) {
   remember();
   if (!overlayOnly) {
-    refreshFrame();
+    if (app.photos?.measured && app.shownFor !== choice()) loadPhotos();
+    else refreshFrame();
     ensureMeasured();
   }
   refreshOverlay();
@@ -388,16 +396,18 @@ async function openPhotos(source) {
 
 const loadPhotos = latest(async () => {
   let photos;
+  const wanted = choice();
   try {
     photos = await api("photos", { settings: app.settings });
   } catch (e) {
     problem("photos", e.message);
     return;
   }
-  // Damaged photos drop out when they have been measured, so find the same photo again.
+  // Damaged and dark photos drop out when they have been measured, so find the same photo again.
   const current = app.photos?.names[app.index];
   app.photos = photos;
   app.version = photos.version;
+  app.shownFor = wanted;
   const same = photos.names.indexOf(current);
   app.index = same >= 0 ? same : Math.min(app.index, photos.names.length - 1);
   $("position").max = photos.names.length - 1;
@@ -533,11 +543,24 @@ const WORDS = {
     hint: "More photos make the light steadier, but also hide slow changes.",
     soft: [3, 99],
   },
+  "brightness.skip_dark": {
+    label: "Leave out photos that are almost black",
+    hint: "Such as when the light failed. This also works with flicker removal off.",
+  },
+  noise: {
+    title: "Reduce grain",
+    about: "Averages neighbouring photos wherever nothing moves.",
+  },
+  "noise.photos": { label: "Photos averaged", hint: "More photos remove more grain, but take longer." },
   shadows: { title: "Darken the black cloth", about: "Turns the cloth behind the plant black." },
   "shadows.strength": { percent: true, label: "Strength", step: 0.01 },
   "shadows.contrast": {
     label: "Keep what is brighter than the cloth by",
     hint: "In tones from 0 to 255. Raise it to remove more, lower it to protect dim leaves.",
+  },
+  "shadows.reflections": {
+    label: "Darken wide reflections up to",
+    hint: "In tones above the bare cloth. 0 leaves reflections on the cloth as they are.",
   },
   video: { title: "Video" },
   "video.fps": { label: "Photos per second", soft: [1, 60], step: 1 },
@@ -1113,6 +1136,7 @@ function finished(result) {
   ];
   if (result.kept < 0.9995) lines.push(`Cropped to ${(result.kept * 100).toFixed(1)} % of the photo's width to hide the camera shake.`);
   if (result.unaligned) lines.push(`${plural(result.unaligned, "photo")} could not be aligned, so their position is estimated.`);
+  if (result.dark) lines.push(`${plural(result.dark, "photo")} almost black, left out.`);
   if (result.filledEdges) lines.push(`${plural(result.filledEdges, "photo")} moved too far for the crop, so the edges were filled.`);
   dialog(
     "The video is ready",

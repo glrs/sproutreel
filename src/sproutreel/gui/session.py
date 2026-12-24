@@ -27,9 +27,11 @@ from ..make import (
     Renderer,
     Summary,
     check_output,
+    default_workers,
     list_photos,
     measure_photos,
     render_video,
+    without_dark,
 )
 from ..manifest import IMAGE_SUFFIXES, PhotoList, Range
 from ..measure import Measurement
@@ -207,7 +209,7 @@ class Session:
 
         def work(job: Job) -> dict[str, Any]:
             measured = self._measure(job, settings)
-            count = len(measured.shots)
+            count = len(without_dark(measured, settings)[0].shots)
             length = min(count, max(1, round(CLIP_SECONDS * video.fps)))
             start = max(0, min(first, count - length))
             render_video(
@@ -248,17 +250,24 @@ class Session:
             raise SproutreelError("No photos are open.")
         return self.listed
 
-    def _shown(self, stabilize: bool) -> tuple[list, Measurement | None]:
-        listed, measured = self._photos(), self.measured.get(stabilize)
+    def _shown(self, settings: Settings) -> tuple[list, Measurement | None]:
+        """The photos in the video. Damaged and dark ones are known after measuring."""
+        listed, measured = self._photos(), self.measured.get(settings.stabilize.enabled)
         if measured is None:
             return listed.photos, None
+        measured, _ = without_dark(measured, settings)
         by_key = {photo.key: photo for photo in listed.photos}
         return [by_key[shot.key] for shot in measured.shots], measured
 
     def photos(self, settings: Settings) -> dict[str, Any]:
         with self._lock:
-            photos, measured = self._shown(settings.stabilize.enabled)
+            photos, measured = self._shown(settings)
             listed, version, inputs = self._photos(), self.version, self.inputs
+            dark = (
+                without_dark(self.measured[settings.stabilize.enabled], settings)[1]
+                if measured
+                else []
+            )
         seconds = [p.time.timestamp() for p in photos]
         steps = [b - a for a, b in zip(seconds, seconds[1:], strict=False)]
         usual = statistics.median(steps) if steps else 0
@@ -282,7 +291,7 @@ class Session:
                 zip(measured.shots, measured.shots[1:], strict=False), 1)
                 if a.segment != b.segment] if measured else [],
             "cloth": any(measured.cloths) if measured else None,
-            "notes": _notes(listed, measured),
+            "notes": _notes(listed, measured, dark),
         }  # fmt: skip
 
     def frame(self, version: int, index: int, settings: Settings, side: int, plain: bool) -> bytes:
@@ -293,28 +302,31 @@ class Session:
             settings = replace(
                 settings,
                 brightness=replace(settings.brightness, enabled=False),
+                noise=replace(settings.noise, enabled=False),
                 shadows=replace(settings.shadows, enabled=False),
             )
         with self._lock:
             if version != self.version:
                 raise Outdated("The photos have changed.")
-            photos, measured = self._shown(settings.stabilize.enabled)
+            photos, measured = self._shown(settings)
             if not 0 <= index < len(photos):
                 raise SproutreelError("There is no such photo.")
-            renderer = self._renderer(measured, settings) if measured else None
+            renderer = self._renderer(settings) if measured else None
         if renderer:
-            image = renderer.picture(index)
+            image = renderer.picture(index, self.workers or default_workers())
         else:
             image = _quick_look(photos[index].file.read(), side)
         return cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes()
 
-    def _renderer(self, measured: Measurement, settings: Settings) -> Renderer:
-        # Planning takes a moment for thousands of photos, and the shadows do not change it.
+    def _renderer(self, settings: Settings) -> Renderer:
         basis = (settings.video.max_side, settings.stabilize, settings.brightness)
-        key = (*basis, settings.shadows)
+        key = (*basis, settings.noise, settings.shadows)
         if key not in self._renderers:
-            plan = next((r.plan for k, r in self._renderers.items() if k[:-1] == basis), None)
-            self._renderers[key] = Renderer(self._photos(), measured, settings, plan)
+            like = next(
+                (r for k, r in reversed(self._renderers.items()) if k[: len(basis)] == basis), None
+            )
+            measured = self.measured[settings.stabilize.enabled]
+            self._renderers[key] = Renderer(self._photos(), measured, settings, like)
             while len(self._renderers) > 3:
                 self._renderers.popitem(last=False)
         self._renderers.move_to_end(key)
@@ -328,7 +340,7 @@ class Session:
         with self._lock:
             if version != self.version:
                 raise Outdated("The photos have changed.")
-            photos, _ = self._shown(settings.stabilize.enabled)
+            photos, _ = self._shown(settings)
         if not 0 <= index < len(photos):
             raise SproutreelError("There is no such photo.")
         overlay = Overlay(settings, width, height, photos[0].time)
@@ -363,9 +375,12 @@ def _quick_look(data: bytes, side: int) -> np.ndarray:
     return cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
 
-def _notes(listed: PhotoList, measured: Measurement | None) -> list[dict[str, Any]]:
+def _notes(
+    listed: PhotoList, measured: Measurement | None, dark: list[str]
+) -> list[dict[str, Any]]:
     notes = [
         ("Damaged photos, left out", measured.unreadable if measured else []),
+        ("Almost black, left out", dark),
         ("Damaged or incomplete chunks, used as far as readable", listed.damaged_chunks),
         ("In the manifest, but there is no such photo", listed.missing),
         ("Not in the manifest, placed by their own time", listed.extras),
@@ -387,6 +402,7 @@ def _report(summary: Summary) -> dict[str, Any]:
         "kept": plan.kept,
         "filledEdges": len(plan.filled_edges),
         "unaligned": len(summary.unaligned),
+        "dark": len(summary.dark),
     }
 
 

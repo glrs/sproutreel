@@ -17,11 +17,17 @@ min_keep = 0.85      # crop to no less than this share of the photo's width
 [brightness]
 enabled = true
 window = 15          # how many neighbouring photos set the brightness
+skip_dark = true     # leave out single photos that are almost black
+
+[noise]
+enabled = true       # reduce grain by averaging neighbouring photos where nothing moves
+photos = 5           # how many photos to average; more is smoother and slower
 
 [shadows]
 enabled = true
 strength = 1.0       # 0 leaves the cloth as it is, 1 makes it black
 contrast = 10        # what is this much brighter than the bare cloth (0-255) stays
+reflections = 25     # wide light spots up to this much brighter are darkened too; 0: off
 
 # The overlay is empty by default. Remove the # signs to use these examples.
 # x, y, width and height are fractions of the video's size. size is the text height.

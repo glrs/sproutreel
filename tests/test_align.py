@@ -5,9 +5,11 @@ import numpy as np
 import pytest
 from conftest import Plant, decode
 
+from sproutreel import measure as measure_module
+from sproutreel.align import find_features
 from sproutreel.make import make_video
 from sproutreel.manifest import load_photos
-from sproutreel.measure import measure
+from sproutreel.measure import measure, read_small
 from sproutreel.settings import parse_settings
 
 
@@ -103,3 +105,26 @@ def test_very_short_series(tmp_path, count):
     Plant().shoot(tmp_path / "p", count)
     assert make_video(tmp_path / "p", tmp_path / "v.mp4").frames == count
     assert len(decode(tmp_path / "v.mp4")) == count
+
+
+@pytest.mark.parametrize("neighbours_match", [True, False])
+def test_photo_that_does_not_match_the_reference(tmp_path, monkeypatch, neighbours_match):
+    """The photo before it helps to place it. Only without that help is its position estimated."""
+    plant = Plant()
+    truths = plant.shoot(tmp_path / "p", 30, shake=8)
+    photos = load_photos(tmp_path / "p").photos
+    odd, first = (find_features(read_small(photos[i].file)[0]).points for i in (24, 0))
+    real = measure_module.rough_align
+
+    def rough_align(reference, other):
+        if np.array_equal(other.points, odd):
+            if not neighbours_match or np.array_equal(reference.points, first):
+                return None
+        return real(reference, other)
+
+    monkeypatch.setattr(measure_module, "rough_align", rough_align)
+    shots = run(tmp_path / "p").shots
+    assert [s.aligned for s in shots] == [neighbours_match or i != 24 for i in range(30)]
+    if neighbours_match:
+        assert errors(shots, truths, plant)[24] < 0.25
+        assert shots[24].level == pytest.approx(shots[23].level, rel=0.03)

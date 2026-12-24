@@ -10,6 +10,7 @@ from sproutreel import measure as measure_module
 from sproutreel.cli import main
 from sproutreel.cloth import Darkener, find_cloth
 from sproutreel.make import make_video
+from sproutreel.noise import reduce_noise, windows
 from sproutreel.render import adjust_brightness
 from sproutreel.settings import parse_settings
 
@@ -49,6 +50,51 @@ def test_only_the_cloth_turns_black():
 
     same = Darkener(cloth, np.eye(3), (600, 400), 0.0, 10).apply(photo, 1.0)
     assert (same == photo).all()
+
+
+def test_wide_reflection_on_the_cloth_turns_black_and_the_plant_stays():
+    cloth = find_cloth(np.stack([scene(x) for x in range(200, 400, 20)]))
+    spot = np.zeros((400, 600), np.float32)
+    cv2.ellipse(spot, (300, 120), (110, 60), 0, 0, 360, 20, -1)
+    spot = cv2.GaussianBlur(spot, (0, 0), 15)[:, :, None]
+    photo = np.clip(scene(240) + spot, 0, 255).astype(np.uint8)
+    without = Darkener(cloth, np.eye(3), (600, 400), 1.0, 10).apply(photo, 1.0)
+    dark = Darkener(cloth, np.eye(3), (600, 400), 1.0, 10, 25).apply(photo, 1.0)
+    beside = np.s_[90:150, 330:380]
+    assert without[beside].mean() > 5 > 1 > dark[beside].mean()
+    assert np.abs(dark[95:105, 235:245].astype(int) - photo[95:105, 235:245]).max() <= 1  # leaf
+    assert dark[145, 255].mean() > 0.7 * photo[145, 255].mean()  # stem
+
+
+def test_almost_black_photo_is_left_out_and_reported(tmp_path, capsys):
+    Plant().shoot(tmp_path / "p", 12, gain=lambda i: 0.003 if i == 6 else 1.0)
+    out = tmp_path / "v.mp4"
+    assert main(["make", str(tmp_path / "p"), "-o", str(out)]) == 0
+    assert "Almost black, left out (1): p006.jpg" in capsys.readouterr().out
+    assert len(decode(out)) == 11
+    make_video(tmp_path / "p", out, parse_settings("brightness.skip_dark=false"))
+    assert len(decode(out)) == 12
+
+
+def test_every_frame_is_grouped_with_its_neighbours():
+    groups = [(list(near), near[middle]) for near, middle in windows(range(5), 1)]
+    assert groups == [([0, 1], 0), ([0, 1, 2], 1), ([1, 2, 3], 2), ([2, 3, 4], 3), ([3, 4], 4)]
+    assert [near[middle] for near, middle in windows(range(2), 4)] == [0, 1]
+    assert [near for near, _ in windows(range(3), 0)] == [[0], [1], [2]]
+
+
+def test_grain_is_reduced_and_movement_leaves_no_trail():
+    rng = np.random.default_rng(3)
+    clean = []
+    for i in range(5):
+        image = np.full((400, 600, 3), 60, np.uint8)
+        clean.append(cv2.circle(image, (150 + 60 * i, 200), 25, (60, 200, 90), -1))
+    frames = [np.clip(c + rng.normal(0, 4, c.shape), 0, 255).astype(np.uint8) for c in clean]
+    before = [f.copy() for f in frames]
+    difference = reduce_noise(frames, 2).astype(float) - clean[2]
+    assert all((a == b).all() for a, b in zip(frames, before, strict=True))
+    assert difference[300:].std() < 0.55 * 4
+    assert np.abs(cv2.GaussianBlur(difference, (0, 0), 3)).max() < 6
 
 
 def test_bright_background_is_left_alone(tmp_path, capsys):

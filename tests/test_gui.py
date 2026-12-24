@@ -20,6 +20,7 @@ from sproutreel.settings import Settings, Widget, parse_settings, settings_from,
 
 PLAIN = parse_settings(
     "stabilize.enabled=false\nbrightness.enabled=false\nshadows.enabled=false\n"
+    "noise.enabled=false\n"
     "video.preset='ultrafast'"
 )
 
@@ -130,10 +131,11 @@ def test_preview_is_what_the_video_shows(client, tmp_path):
     listed = list_photos(inputs, settings)
     renderer = Renderer(listed, measure_photos(inputs, listed, settings), settings)
     assert (width, height) == (renderer.plan.width, renderer.plan.height)
-    assert np.abs(preview.astype(int) - renderer.picture(7)).mean() < 1.5
+    picture = renderer.picture(7)
+    assert np.abs(preview.astype(int) - picture).mean() < 1.5
 
     (box,) = client.post("overlay", width=width, height=height, **ask)
-    changed = np.any(renderer.frame(7) != renderer.picture(7), axis=2)
+    changed = np.any(next(renderer.frames(range(7, 8), 1)) != picture, axis=2)
     rows, columns = np.nonzero(changed)
     assert box["x"] * width <= columns.min() and box["y"] * height <= rows.min()
     assert (box["x"] + box["w"]) * width >= columns.max() + 1
@@ -169,17 +171,47 @@ def test_video_and_clip(client, photos, tmp_path):
     assert client.ask("GET", "/api/video?which=final", Range="bytes=99999999-")[0].status == 416
 
 
+def test_clip_is_the_same_part_of_the_video(tmp_path):
+    """Grain is averaged over neighbours, also those just outside the clip."""
+    Plant().shoot(tmp_path / "p", 10)
+    inputs, settings = [tmp_path / "p"], Settings()
+    listed = list_photos(inputs, settings)
+    renderer = Renderer(listed, measure_photos(inputs, listed, settings), settings)
+    whole = list(renderer.frames(range(10), 2))
+    part = list(renderer.frames(range(3, 7), 2))
+    assert len(whole) == 10
+    assert all((a == b).all() for a, b in zip(part, whole[3:7], strict=True))
+    for i in (0, 6, 5):  # there is no overlay here
+        assert (renderer.picture(i, 2) == whole[i]).all()
+
+
+def test_dark_photo_is_not_in_the_preview(client, tmp_path):
+    Plant().shoot(tmp_path / "p", 12, gain=lambda i: 0.003 if i == 6 else 1.0)
+    settings = Settings()
+    listed = opened(client, tmp_path / "p", settings)
+    assert "p006.jpg" not in listed["names"] and len(listed["names"]) == 11
+    assert listed["notes"] == [
+        {"title": "Almost black, left out", "count": 1, "names": ["p006.jpg"]}
+    ]
+    ask = {"version": listed["version"], "side": 300}
+    client.post("frame", index=10, settings=asdict(settings), **ask)
+    client.post("frame", 400, index=11, settings=asdict(settings), **ask)
+    keep = replace(settings, brightness=replace(settings.brightness, skip_dark=False))
+    assert len(client.post("photos", settings=asdict(keep))["names"]) == 12
+    client.post("frame", index=11, settings=asdict(keep), **ask)
+
+
 def test_stopping_keeps_the_old_video(client, photos, tmp_path, monkeypatch):
     opened(client, photos)
     rendering = threading.Event()
-    picture = Renderer.picture
+    straighten = Renderer._straighten
 
     def slow(self, i):
         rendering.set()
         time.sleep(0.1)
-        return picture(self, i)
+        return straighten(self, i)
 
-    monkeypatch.setattr(Renderer, "picture", slow)
+    monkeypatch.setattr(Renderer, "_straighten", slow)
     target = tmp_path / "v.mp4"
     target.write_bytes(b"old")
     client.post("render", output=str(target), settings=asdict(PLAIN), overwrite=True)

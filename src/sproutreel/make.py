@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+import threading
+from collections import OrderedDict
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
@@ -15,9 +17,10 @@ from .encode import VideoWriter
 from .errors import SproutreelError
 from .manifest import PhotoList, Range, load_photos
 from .measure import Measurement, measure, measure_cached
+from .noise import reduce_noise, windows
 from .overlay import Overlay
-from .plan import Plan, make_plan
-from .render import render_photo
+from .plan import Plan, find_dark, make_plan
+from .render import light, render_photo
 from .settings import Settings
 from .threads import Progress, ordered_map
 
@@ -31,6 +34,7 @@ class Summary:
     measured: Measurement
     plan: Plan
     unaligned: list[str] = field(default_factory=list)
+    dark: list[str] = field(default_factory=list)  # almost black and left out
     camera_moves: list[str] = field(default_factory=list)  # first photo after each move
 
 
@@ -90,38 +94,96 @@ def measure_photos(
     return measured
 
 
+def without_dark(measured: Measurement, settings: Settings) -> tuple[Measurement, list[str]]:
+    """The measurement without almost black photos, and the names of those photos."""
+    if not settings.brightness.skip_dark:
+        return measured, []
+    found = find_dark(measured.shots, settings.brightness.window)
+    shots = [s for i, s in enumerate(measured.shots) if i not in found]
+    return replace(measured, shots=shots), [measured.shots[i].key for i in sorted(found)]
+
+
 class Renderer:
-    """Makes any frame of the video, in any order. Safe to use from several threads."""
+    """Makes the frames of the video. Safe to use from several threads."""
 
     def __init__(
         self,
         listed: PhotoList,
         measured: Measurement,
         settings: Settings,
-        plan: Plan | None = None,  # if it has been made already
+        like: Renderer | None = None,
     ):
+        """`like` saves work. It must differ only in noise, shadows and overlay."""
+        self.measured, self.dark = without_dark(measured, settings)
         by_key = {photo.key: photo for photo in listed.photos}
-        self.measured = measured
-        self.photos = [by_key[shot.key] for shot in measured.shots]
-        self.plan = plan = plan or make_plan(measured, settings)
+        self.photos = [by_key[shot.key] for shot in self.measured.shots]
+        self.plan = plan = like.plan if like else make_plan(self.measured, settings)
         self.overlay = Overlay(settings, plan.width, plan.height, self.photos[0].time)
-        shadows, size = settings.shadows, (plan.width, plan.height)
+        self.reach = settings.noise.photos // 2 if settings.noise.enabled else 0
+        shadows = settings.shadows
         self.darkeners = [
-            Darkener(cloth, plan.view, size, shadows.strength, shadows.contrast)
+            Darkener(
+                cloth,
+                plan.view,
+                (plan.width, plan.height),
+                shadows.strength,
+                shadows.contrast,
+                shadows.reflections,
+            )
             if cloth and shadows.enabled
             else None
             for cloth in measured.cloths
         ]
+        self._lock = threading.Lock()
+        self._recent: OrderedDict[int, np.ndarray] = OrderedDict()
+        if like:
+            with like._lock:
+                self._recent.update(like._recent)
 
-    def picture(self, i: int) -> np.ndarray:
-        """Frame `i` without the overlay."""
+    def _straighten(self, i: int) -> np.ndarray:
+        return render_photo(self.photos[i], self.measured.shots[i], self.plan, i)
+
+    def _finish(self, i: int, images: list[np.ndarray], middle: int) -> np.ndarray:
+        # Neighbours need the image as it is, so this always returns a new one.
+        image = reduce_noise(images, middle) if len(images) > 1 else images[0].copy()
         shot = self.measured.shots[i]
-        return render_photo(self.photos[i], shot, self.plan, i, self.darkeners[shot.segment])
-
-    def frame(self, i: int) -> np.ndarray:
-        image = self.picture(i)
-        self.overlay.draw(image, self.photos[i])
+        if darkener := self.darkeners[shot.segment]:
+            image = darkener.apply(image, light(shot, self.plan, i))
         return image
+
+    def picture(self, i: int, workers: int = 1) -> np.ndarray:
+        """Frame `i` without the overlay. Recently used photos are not read again."""
+        near = range(max(0, i - self.reach), min(len(self.photos), i + self.reach + 1))
+
+        def straight(k: int) -> np.ndarray:
+            with self._lock:
+                if k in self._recent:
+                    self._recent.move_to_end(k)
+                    return self._recent[k]
+            image = self._straighten(k)
+            with self._lock:
+                self._recent[k] = image
+                while len(self._recent) > 2 * self.reach + 2:
+                    self._recent.popitem(last=False)
+            return image
+
+        images = list(ordered_map(straight, near, workers))
+        return self._finish(i, images, i - near.start)
+
+    def frames(self, only: range, workers: int) -> Iterator[np.ndarray]:
+        """Finished frames in order, with every photo read once."""
+        near = range(max(0, only.start - self.reach), min(len(self.photos), only.stop + self.reach))
+
+        def finish(item: tuple[int, tuple[list[np.ndarray], int]]) -> np.ndarray:
+            i, (images, middle) = item
+            image = self._finish(i, images, middle)
+            self.overlay.draw(image, self.photos[i])
+            return image
+
+        groups = enumerate(
+            windows(ordered_map(self._straighten, near, workers), self.reach), near.start
+        )
+        return ordered_map(finish, (g for g in groups if g[0] in only), workers)
 
 
 def render_video(
@@ -138,13 +200,12 @@ def render_video(
     check_output(output)
     cv2.setNumThreads(1)
     renderer = Renderer(listed, measured, settings)
-    plan = renderer.plan
-    frames = range(len(renderer.photos)) if only is None else only
+    plan, measured = renderer.plan, renderer.measured
+    only = range(len(renderer.photos)) if only is None else only
     with VideoWriter(output, plan.width, plan.height, settings.video) as video:
-        images = ordered_map(renderer.frame, frames, workers or default_workers())
-        for done, image in enumerate(images, 1):
+        for done, image in enumerate(renderer.frames(only, workers or default_workers()), 1):
             video.write(image)
-            progress("Rendering", done, len(frames))
+            progress("Rendering", done, len(only))
 
     shots = measured.shots
     return Summary(
@@ -155,6 +216,7 @@ def render_video(
         measured,
         plan,
         [s.key for s in shots if not s.aligned],
+        renderer.dark,
         [b.key for a, b in zip(shots, shots[1:], strict=False) if a.segment != b.segment],
     )
 

@@ -104,6 +104,7 @@ def _report(summary: Summary, settings: Settings) -> None:
     _list("Not in the manifest, placed by their own time", listed.extras)
     _list("Damaged or incomplete chunks, used as far as readable", listed.damaged_chunks)
     _list("Damaged photos, left out", summary.measured.unreadable)
+    _list("Almost black, left out", summary.dark)
     _list("Could not be aligned, position estimated", summary.unaligned)
     _list("Moved too far for the crop, edges filled", plan.filled_edges)
     _list("Camera moved before", summary.camera_moves)

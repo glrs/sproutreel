@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 COLOR_LIMIT = 0.2  # colour difference up to which a dark area counts as cloth
+WIDE = 0.06  # light spots wider than this share of the frame are reflections, not plants
 NEARLY_BLACK = 8  # too dark to judge the colour of a single photo
 
 
@@ -86,9 +87,16 @@ class Darkener:
     """Fades the cloth to black in the finished frames of one camera position."""
 
     def __init__(
-        self, cloth: Cloth, view: np.ndarray, size: tuple[int, int], strength: float, contrast: int
+        self,
+        cloth: Cloth,
+        view: np.ndarray,
+        size: tuple[int, int],
+        strength: float,
+        contrast: int,
+        reflections: int = 0,
     ):
         self.color, self.strength, self.contrast = cloth.color, strength, contrast
+        self.reflections = reflections
         w, h = size
         # Decisions are made at half size on a soft copy. Single noisy pixels then do not
         # flicker between black and grey, and it costs little.
@@ -113,7 +121,10 @@ class Darkener:
         soft = cv2.resize(frame, self.half, interpolation=cv2.INTER_AREA)
         soft = cv2.GaussianBlur(soft, (0, 0), 1.5)
         tone = cv2.cvtColor(soft, cv2.COLOR_BGR2GRAY).astype(np.float32)
-        brighter = _ramp(tone - self.tone * light, 0.5 * self.contrast, 1.5 * self.contrast)
+        above = tone - self.tone * light
+        if self.reflections:
+            above -= self._reflection(above)
+        brighter = _ramp(above, 0.5 * self.contrast, 1.5 * self.contrast)
         colored = _ramp(_color_difference(soft, self.color), 0.35, 0.7)
         colored *= _ramp(tone, NEARLY_BLACK, 2.5 * NEARLY_BLACK)
         keep = cv2.max(cv2.max(brighter, colored), self.subject)
@@ -121,6 +132,20 @@ class Darkener:
         h, w = frame.shape[:2]
         mask = cv2.resize(np.rint(keep).astype(np.uint8), (w, h), interpolation=cv2.INTER_LINEAR)
         return cv2.multiply(frame, cv2.merge([mask] * 3), scale=1 / 255)
+
+    def _reflection(self, above: np.ndarray) -> np.ndarray:
+        """The part of the extra brightness that is wide and soft.
+
+        Taking the lowest and then the highest value nearby removes everything narrower than
+        the neighbourhood, such as stems and leaves, and keeps wide light spots.
+        """
+        w, h = self.half
+        small = cv2.resize(above, (max(1, w // 4), max(1, h // 4)), interpolation=cv2.INTER_AREA)
+        across = max(3, int(max(small.shape) * WIDE)) | 1
+        shape = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (across, across))
+        wide = cv2.morphologyEx(small, cv2.MORPH_OPEN, shape)
+        wide = cv2.GaussianBlur(np.clip(wide, 0, self.reflections), (0, 0), across / 6)
+        return cv2.resize(wide, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
 def _ramp(x: np.ndarray, low: float, high: float) -> np.ndarray:

@@ -1,11 +1,10 @@
-"""Pass 2 for one photo: load, straighten, crop, resize, correct brightness, darken the cloth."""
+"""Pass 2 for one photo: load, straighten, crop, resize and correct the brightness."""
 
 from __future__ import annotations
 
 import cv2
 import numpy as np
 
-from .cloth import Darkener
 from .errors import SproutreelError
 from .manifest import Photo
 from .measure import GAMMA, Shot
@@ -19,9 +18,7 @@ _REDUCED = {
 }
 
 
-def render_photo(
-    photo: Photo, shot: Shot, plan: Plan, index: int, darkener: Darkener | None
-) -> np.ndarray:
+def render_photo(photo: Photo, shot: Shot, plan: Plan, index: int) -> np.ndarray:
     small_w, small_h = shot.small
     to_small = plan.transforms[index]
     # Photo pixels per video pixel. Reading at half size is enough when this is over 2.
@@ -44,10 +41,12 @@ def render_photo(
         flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
         borderMode=cv2.BORDER_REPLICATE,
     )
-    frame = adjust_brightness(frame, plan.gains[index])
-    if darkener:
-        frame = darkener.apply(frame, (shot.level * plan.gains[index]) ** (1 / GAMMA))
-    return frame
+    return adjust_brightness(frame, plan.gains[index])
+
+
+def light(shot: Shot, plan: Plan, index: int) -> float:
+    """How bright tones are in the finished frame compared with the reference."""
+    return (shot.level * plan.gains[index]) ** (1 / GAMMA)
 
 
 def adjust_brightness(frame: np.ndarray, gain: float) -> np.ndarray:
