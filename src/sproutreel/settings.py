@@ -97,19 +97,26 @@ class Widget:
     width: float = field(default=0.2, metadata=_range(0.01, 1))
     height: float = field(default=0.02, metadata=_range(0.005, 1))
     label: str = ""
+    # Sizes and colors of the other parts. 0 or empty: they follow `size` and `color`.
+    label_size: float = field(default=0.0, metadata=_range(0, 0.5))
+    label_color: str = ""
+    tick_size: float = field(default=0.0, metadata=_range(0, 0.5))
+    tick_color: str = ""
+    needle_color: str = ""
     bar_color: str = ""  # empty: the same as the text
     # fill: the bar is solid up to the value. needle: the bar stays, and a needle points at it.
     pointer: str = field(default="fill", metadata=_choice("fill", "needle"))
     numbers: bool = True  # the value as a number
     ticks: bool = False  # a scale with numbers along the bar
-    # Color zones. two: good, and too high above `high`. two-low: too low below `low`, and good.
+    # Color zones, also of {temp} in a text. two: good, and too high above `high`.
+    # two-low: too low below `low`, and good. three: all of them.
     zones: str = field(default="off", metadata=_choice(*ZONES))
     low: float = 18.0
     high: float = 28.0
     low_color: str = "#4AA3FF"
     good_color: str = "#5CC46B"
     high_color: str = "#F0564A"
-    # The same for the humidity in climate elements
+    # The same for the humidity in climate elements, and for {rh} in a text
     rh_bar_color: str = ""
     rh_zones: str = field(default="off", metadata=_choice(*ZONES))
     rh_low: float = 40.0

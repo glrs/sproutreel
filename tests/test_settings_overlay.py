@@ -218,3 +218,54 @@ def test_ticks_are_round_numbers():
     assert ticks(10, 35) == [10, 15, 20, 25, 30, 35]
     assert ticks(0, 100, 2) == [0, 50, 100]
     assert ticks(-0.3, 0.72) == [-0.25, 0, 0.25, 0.5]
+
+
+@pytest.mark.parametrize("style", ["linear", "circular"])
+def test_parts_of_a_gauge_have_their_own_size_and_color(style):
+    base = (
+        f"[[overlay]]\ntype='gauge'\nstyle='{style}'\nlabel='HHHH'\npointer='needle'\nticks=true\n"
+        "max=40\nwidth=0.3\nheight=0.05\nsize=0.1\nbar_color='#808080'\ncolor='#ffffff'\n"
+    )
+    colors = {"label_color": (255, 0, 0), "tick_color": (0, 255, 0), "needle_color": (0, 0, 255)}
+    own = "".join(f"{name}='#%02x%02x%02x'\n" % color for name, color in colors.items())
+    photo = Photo(None, "x", START, 20.0, None)
+    plain, colored, large = (
+        drawn(base + more, photo) for more in ("", own, own + "label_size=0.2\ntick_size=0.14")
+    )
+    assert not any(count(plain, color) for color in colors.values())
+    assert all(count(colored, color) > 20 for color in colors.values())
+    assert count(colored, (255, 255, 255)) > 20  # the value
+    assert count(large, (255, 0, 0)) > 2 * count(colored, (255, 0, 0))
+    assert count(large, (0, 255, 0)) > 1.5 * count(colored, (0, 255, 0))
+    assert count(large, (255, 255, 255)) == count(colored, (255, 255, 255))
+
+
+TEXT_ZONES = """
+[[overlay]]
+text = "Day {day}\\n{temp:.0f} °C, {rh:.0f} %"
+size = 0.1
+zones = "three"
+low = 15
+high = 30
+low_color = "#0000ff"
+good_color = "#00ff00"
+high_color = "#ff0000"
+rh_good_color = "#ff00ff"
+"""
+
+
+@pytest.mark.parametrize(
+    ("temp", "color"), [(10, (0, 0, 255)), (20, (0, 255, 0)), (31, (255, 0, 0)), (None, None)]
+)
+def test_reading_in_a_text_takes_the_color_of_its_zone(temp, color):
+    photo = Photo(None, "x", START, temp, 50.0)
+    frame = drawn(TEXT_ZONES, photo)
+    for zone in ((0, 0, 255), (0, 255, 0), (255, 0, 0)):
+        assert (count(frame, zone) > 100) == (zone == color)
+    assert count(frame, (255, 255, 255)) > 100  # the other words keep the text color
+    assert count(frame, (255, 0, 255)) == 0  # the humidity has its own zones, here off
+    both = drawn(TEXT_ZONES + "rh_zones='two'", photo)
+    assert count(both, (255, 0, 255)) > 100
+    # Only the colors differ from a plain text.
+    plain = drawn(TEXT_ZONES.replace("three", "off"), photo)
+    assert np.array_equal(plain.max(2) > 128, both.max(2) > 128)

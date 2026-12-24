@@ -606,6 +606,11 @@ const WORDS = {
   "video.preset": { label: "Encoding speed", hint: "Slower makes smaller files that look the same." },
   "widget.size": { percent: true, label: "Text height", step: 0.001, soft: [0.01, 0.15] },
   "widget.color": { label: "Text color", color: true },
+  "widget.label_size": { percent: true, label: "Text height", step: 0.001, soft: [0.01, 0.15] },
+  "widget.label_color": { label: "Text color", color: true },
+  "widget.tick_size": { percent: true, label: "Text height", step: 0.001, soft: [0.005, 0.15] },
+  "widget.tick_color": { label: "Color", color: true },
+  "widget.needle_color": { label: "Needle color", color: true },
   "widget.backdrop": { percent: true, label: "Box behind it", step: 0.01, hint: "Makes the element easier to read on a busy or bright picture. 0 shows no box." },
   "widget.backdrop_color": { label: "Box color", color: true },
   "widget.pointer": {
@@ -613,14 +618,14 @@ const WORDS = {
     options: { fill: "Filled bar", needle: "Needle" },
     hint: "With a needle, the bar always shows all its color zones.",
   },
-  "widget.numbers": { label: "Value as a number" },
-  "widget.ticks": { label: "Scale with ticks" },
+  "widget.numbers": { label: "Show the value as a number" },
+  "widget.ticks": { label: "Show a scale with ticks" },
   // The settings of the humidity in a combined gauge have the same names, after "rh_".
   ...Object.fromEntries(["widget.", "widget.rh_"].flatMap((start) => Object.entries({
     zones: {
       label: "Color zones",
       options: { off: "Off", two: "Good, too high", "two-low": "Too low, good", three: "Too low, good, too high" },
-      hint: "A filled bar takes the color of the zone that the value is in.",
+      hint: "A filled bar, or a reading in a text, takes the color of the zone that its value is in.",
     },
     low: { label: "Too low below", plain: true },
     high: { label: "Too high above", plain: true },
@@ -637,7 +642,7 @@ const WORDS = {
   "widget.max": { label: "Full at", plain: true },
   "widget.width": { percent: true, label: "Width", step: 0.005, soft: [0.01, 0.6] },
   "widget.height": { percent: true, label: "Height", step: 0.001, soft: [0.005, 0.1] },
-  "widget.label": { label: "Heading" },
+  "widget.label": { label: "Text" },
   "widget.x": { percent: true, label: "Across", plain: true, step: 0.001 },
   "widget.y": { percent: true, label: "Down", plain: true, step: 0.001 },
   "widget.anchor": {
@@ -927,11 +932,32 @@ function notice(message, undo) {
   noticeTimer = setTimeout(hide, 12000);
 }
 
+/** Settings of a gauge's parts that follow its text while they are 0 or empty. */
+const FOLLOWERS = {
+  size: { label_size: 1, tick_size: 0.7 },
+  color: { label_color: 1, tick_color: 1, needle_color: 1, bar_color: 1, rh_bar_color: 1 },
+};
+
+function shownValue(widget, name) {
+  for (const [leader, followers] of Object.entries(FOLLOWERS)) {
+    if (!widget[name] && followers[name]) {
+      return leader === "size" ? round(widget.size * followers[name], 6) : widget[leader];
+    }
+  }
+  return widget[name];
+}
+
 function widgetFields(i) {
   const widget = app.settings.overlay[i];
+  const gauge = widget.type === "gauge";
+  const climate = widget.type === "climate";
   const specs = Object.fromEntries(app.start.schema.widget.map((s) => [s.name, s]));
   const make = (name, after) =>
-    field(specs[name], `widget.${name}`, name.endsWith("bar_color") ? widget[name] || widget.color : widget[name], (value) => {
+    field(specs[name], `widget.${name}`, shownValue(widget, name), (value) => {
+      // In the page every part has its own value, so the others stay as they are.
+      if (gauge || climate) {
+        for (const other of Object.keys(FOLLOWERS[name] || {})) widget[other] = shownValue(widget, other);
+      }
       if (name === "anchor") setAnchor(i, value);
       else if (name === "value") setReading(widget, value);
       else widget[name] = value;
@@ -963,8 +989,6 @@ function widgetFields(i) {
     ),
   );
   const half = (...names) => h("div", { class: "half" }, names.map((name) => make(name)));
-  const gauge = widget.type === "gauge";
-  const climate = widget.type === "climate";
   const parts = [];
   if (gauge) parts.push(h("div", { class: "half" }, make("value", showPanel), make("style", showPanel)));
   if (climate) {
@@ -982,7 +1006,7 @@ function widgetFields(i) {
     const low = kind === "two-low" || kind === "three";
     const high = kind === "two" || kind === "three";
     const colors = kind === "off"
-      ? [make(`${p}bar_color`)]
+      ? [(gauge || climate) && make(`${p}bar_color`)]
       : [low && make(`${p}low_color`), make(`${p}good_color`), high && make(`${p}high_color`)];
     return [
       make(`${p}zones`, showPanel),
@@ -992,18 +1016,30 @@ function widgetFields(i) {
   };
   const part = (title, ...content) =>
     h("div", { class: "part", role: "group", "aria-label": title }, h("h4", {}, title), ...content);
-  if (gauge || climate) parts.push(make("label"), make("pointer"), half("numbers", "ticks"));
-  if (!climate) parts.push(text);
-  if (gauge) parts.push(half("min", "max"), ...zones(""));
-  if (climate) {
-    parts.push(part("Temperature", half("min", "max"), ...zones("")), part("Humidity", ...zones("rh_")));
-  }
-  parts.push(make("size"));
   if (gauge || climate) {
     parts.push(make("width"));
     if (widget.style === "linear") parts.push(make("height"));
+    parts.push(make("pointer", showPanel));
+    if (widget.pointer === "needle") parts.push(make("needle_color"));
+    if (gauge) parts.push(part("Bar", half("min", "max"), ...zones("")));
+    else parts.push(part("Temperature", half("min", "max"), ...zones("")), part("Humidity", ...zones("rh_")));
+    const value = widget.numbers ? [gauge && text, make("size"), make("color")] : [];
+    const ticks = widget.ticks ? [make("tick_size"), make("tick_color")] : [];
+    parts.push(
+      part("Heading", make("label"), make("label_size"), make("label_color")),
+      part("Value", make("numbers", showPanel), ...value),
+      part("Ticks", make("ticks", showPanel), ...ticks),
+    );
+  } else {
+    // Zones only for the readings that the text has
+    const readings = [["temp", part("Temperature", ...zones(""))], ["rh", part("Humidity", ...zones("rh_"))]];
+    const showReadings = () => {
+      for (const [name, node] of readings) node.hidden = !new RegExp(`\\{${name}\\b`).test(input.value);
+    };
+    input.addEventListener("input", showReadings);
+    showReadings();
+    parts.push(text, make("size"), make("color"), ...readings.map(([, node]) => node));
   }
-  parts.push(make("color"));
   parts.push(make("opacity"), make("backdrop", () => toggleBox()));
   const box = make("backdrop_color");
   const toggleBox = () => (box.hidden = !widget.backdrop);

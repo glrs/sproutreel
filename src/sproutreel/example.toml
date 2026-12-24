@@ -63,6 +63,10 @@ show_time = true     # say how much time is missing, in a close-up or fade
 # x = 0.97
 # y = 0.03
 # anchor = "top-right"
+# zones = "three"      # {temp} gets the color of its zone, as in a gauge, see below
+# low = 15
+# high = 30
+# rh_zones = "off"     # the same for {rh}, with rh_low, rh_high and so on
 
 # [[overlay]]
 # type = "gauge"
@@ -80,6 +84,11 @@ show_time = true     # say how much time is missing, in a close-up or fade
 # size = 0.025
 # color = "#FFFFFF"
 # opacity = 0.9
+# label_size = 0.03    # own height and color of the heading, the ticks and the needle;
+# label_color = ""     # 0 or empty: they follow size and color, which are for the value
+# tick_size = 0
+# tick_color = ""
+# needle_color = "#FFB020"
 # bar_color = ""       # empty: the same as color
 # pointer = "fill"     # or "needle", which leaves the bar as it is and points at the value
 # numbers = true       # the value as a number

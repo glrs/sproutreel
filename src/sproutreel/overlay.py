@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import string
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, fields, replace
@@ -20,7 +21,9 @@ from .settings import Settings, Widget
 
 MISSING = "–"
 _SMOOTH = 4  # gauges are drawn this much larger and scaled down, for smooth edges
-TICK_SIZE = 0.7  # of the text height
+TICK_SIZE = 0.7  # of the text height, unless the ticks have their own
+# A reading in a text, with its unit
+_READING = re.compile(r"(?<!\{)\{(temp|rh)\b[^{}]*\}(?:[ \u00a0]?(?:°[ \u00a0]?[CF]?|%))?")
 _FAINT = 80  # opacity, up to 255, of the part of a gauge above the value
 
 
@@ -118,7 +121,7 @@ class Overlay:
             if widget.type in ("gauge", "climate") and widget.max <= widget.min:
                 raise SproutreelError("Settings: a gauge's 'max' must be larger than its 'min'")
             zones = [(widget.zones, widget.low, widget.high)]
-            if widget.type == "climate":
+            if widget.type != "gauge":
                 zones.append((widget.rh_zones, widget.rh_low, widget.rh_high))
             if any(zone == "three" and high < low for zone, low, high in zones):
                 raise SproutreelError("Settings: a gauge's 'high' must not be below its 'low'")
@@ -148,7 +151,8 @@ class Overlay:
             elif widget.type == "climate":
                 tile = self._climate(widget, photo)
             else:
-                tile = self._text_tile(widget, self._text(widget, photo), widget.size)
+                text, spans = self._text(widget, photo), self._colored(widget, photo)
+                tile = self._text_tile(text, widget.size, widget.color, spans)
             if tile and widget.backdrop:
                 tile = self._on_backdrop(widget, tile)
             result.append(tile and (tile, *self._corner(tile, widget)))
@@ -158,9 +162,27 @@ class Overlay:
         template = widget.text
         if not template:
             template = {"day": "Day {day}", "gauge": f"{{{widget.value}:.0f}}"}.get(widget.type, "")
+        return self._fill(template, photo)
+
+    def _fill(self, template: str, photo: Photo) -> str:
         return _Fields().vformat(template, (), _values(photo, self.start, self.settings))
 
-    def _text_tile(self, widget: Widget, text: str, size: float) -> Image.Image | None:
+    def _colored(self, widget: Widget, photo: Photo) -> list[tuple[int, int, str]]:
+        """Where the readings are in the text of an element, and the colors of their zones."""
+        spans = []
+        for found in _READING.finditer(widget.text):
+            scale = _own_scale(widget) if found[1] == "temp" else _humidity_scale(widget)
+            value = getattr(photo, found[1])
+            if scale.zones == "off" or value is None:
+                continue
+            start, end = (len(self._fill(widget.text[:i], photo)) for i in found.span())
+            spans.append((start, end, scale.color(value)))
+        return spans
+
+    def _text_tile(
+        self, text: str, size: float, color: str, spans: Iterable[tuple[int, int, str]] = ()
+    ) -> Image.Image | None:
+        """A text. `spans` are parts of it with another color: start, end and the color."""
         if not text.strip():
             return None
         font = load_font(max(6, round(size * self.height)))
@@ -168,14 +190,29 @@ class Overlay:
         # Full line height, so text does not move up and down as its letters change.
         ascent, descent = font.getmetrics()
         height = max(int(np.ceil(box[3])), ascent + descent)
-        tile = Image.new("RGBA", (int(np.ceil(box[2])) + 1, height), _clear(widget.color))
-        ImageDraw.Draw(tile).multiline_text((0, 0), text, font=font, fill=widget.color)
+        tile = Image.new("RGBA", (int(np.ceil(box[2])) + 1, height), _clear(color))
+        pen = ImageDraw.Draw(tile)
+        pen.multiline_text((0, 0), text, font=font, fill=color)
+        if not spans:
+            return tile
+        # Color what is drawn already, so that every letter stays exactly where it is.
+        alpha = tile.getchannel("A")
+        step = pen.multiline_textbbox((0, 0), "0\n0", font=font)[3] - font.getbbox("0")[3]
+        _, top, _, bottom = font.getbbox("0°%C")
+        for start, end, other in spans:
+            line = text.count("\n", 0, start)
+            first = text.rfind("\n", 0, start) + 1
+            left, right = (font.getlength(text[first:i]) for i in (start, end))
+            y = line * step
+            area = tuple(round(edge) for edge in (left, y + top - 1, right, y + bottom + 1))
+            pen.rectangle(area, fill=_clear(other))
+        tile.putalpha(alpha)
         return tile
 
     def _gauge(self, widget: Widget, photo: Photo) -> Image.Image:
         number, room = None, 0
         if widget.numbers:
-            number = self._text_tile(widget, self._text(widget, photo), widget.size)
+            number = self._text_tile(self._text(widget, photo), widget.size, widget.color)
             # Room for the widest number, so nothing moves when it gets longer or shorter.
             ends = [replace(photo, **{widget.value: end}) for end in (widget.min, widget.max)]
             room = self._widest(widget, [self._text(widget, p) for p in ends])
@@ -184,38 +221,31 @@ class Overlay:
 
     def _climate(self, widget: Widget, photo: Photo) -> Image.Image | None:
         """Temperature and humidity together. A reading that no photo has is left out."""
-        humidity = _Scale(
-            0,
-            100,
-            widget.rh_zones,
-            widget.rh_low,
-            widget.rh_high,
-            (widget.rh_low_color, widget.rh_good_color, widget.rh_high_color),
-            widget.rh_bar_color or widget.color,
-        )
         meters, texts = [], []
         for name, form, scale in (
             ("temp", "{:.1f} °C", _own_scale(widget)),
-            ("rh", "{:.0f} %", humidity),
+            ("rh", "{:.0f} %", _humidity_scale(widget)),
         ):
             if name not in self.readings:
                 continue
             value, number = getattr(photo, name), None
             if widget.numbers:
-                number = self._text_tile(widget, _Fields().format(form, value), widget.size)
+                number = self._text_tile(_Fields().format(form, value), widget.size, widget.color)
                 texts += [form.format(scale.min), form.format(scale.max)]
             meters.append(_Meter(value, scale, number))
         return self._meters(widget, meters, self._widest(widget, texts)) if meters else None
 
     def _widest(self, widget: Widget, texts: Iterable[str]) -> int:
-        tiles = [self._text_tile(widget, text, widget.size) for text in texts]
+        tiles = [self._text_tile(text, widget.size, widget.color) for text in texts]
         return max((tile.width for tile in tiles if tile), default=0)
 
     def _meters(self, widget: Widget, meters: list[_Meter], room: int) -> Image.Image:
         """Bars below each other, or rings inside each other, with their numbers and heading."""
         draw = self._dial if widget.style == "circular" else self._bars
         body = draw(widget, meters, room)
-        heading = self._text_tile(widget, widget.label, widget.size)
+        heading = self._text_tile(
+            widget.label, widget.label_size or widget.size, widget.label_color or widget.color
+        )
         if not heading:
             return body
         size = (max(body.width, heading.width), body.height + heading.height)
@@ -229,10 +259,9 @@ class Overlay:
         self, widget: Widget, scale: _Scale, parts: int = 5
     ) -> list[tuple[float, Image.Image]]:
         """Where each tick is along the gauge, and its label."""
-        return [
-            (scale.part(t), self._text_tile(widget, f"{t:g}", TICK_SIZE * widget.size))
-            for t in scale.ticks(parts)
-        ]
+        size = widget.tick_size or TICK_SIZE * widget.size
+        color = widget.tick_color or widget.color
+        return [(scale.part(t), self._text_tile(f"{t:g}", size, color)) for t in scale.ticks(parts)]
 
     def _dial(self, widget: Widget, meters: list[_Meter], room: int) -> Image.Image:
         side = max(8, round(widget.width * self.width))
@@ -279,7 +308,7 @@ class Overlay:
                 _put(body, label, round(x - label.width / 2), round(y - label.height / 2))
             if needle and meter.value is not None:
                 needles.append((meter.scale.part(meter.value), outer - 0.6 * thick))
-        self._lines(body, lines, widget.color)
+        self._lines(body, lines, widget.tick_color or widget.color)
         for part, length in needles[::-1]:  # the longest on top
             self._needle(body, widget, (middle_x, middle), spot(part, length), thick)
         for number in numbers:
@@ -323,7 +352,7 @@ class Overlay:
                 self._marker(body, widget, x, bar - rise, bar + h + rise)
             if meter.number:
                 _put(body, meter.number, beside, top + (line - meter.number.height) // 2)
-        self._lines(body, lines, widget.color)
+        self._lines(body, lines, widget.tick_color or widget.color)
         return body
 
     def _lines(self, body: Image.Image, lines: list, color: str) -> None:
@@ -353,7 +382,7 @@ class Overlay:
         length = math.hypot(tip[0] - hub[0], tip[1] - hub[1])
         ahead = ((tip[0] - hub[0]) / length, (tip[1] - hub[1]) / length)
         rim = max(1.0, thick / 8)
-        for extra, color in ((rim, "#000000"), (0.0, widget.color)):
+        for extra, color in ((rim, "#000000"), (0.0, widget.needle_color or widget.color)):
             alpha = Image.new("L", (body.width * _SMOOTH, body.height * _SMOOTH), 0)
             pen = ImageDraw.Draw(alpha)
             wide, narrow, knob = 0.26 * thick + extra, 0.08 * thick + extra, 0.5 * thick + extra
@@ -374,7 +403,10 @@ class Overlay:
     ) -> None:
         """The needle of a bar: an upright line across it."""
         half = max(1.0, (bottom - top) / 14)
-        for extra, color in ((max(1.0, half / 1.5), "#000000"), (0.0, widget.color)):
+        for extra, color in (
+            (max(1.0, half / 1.5), "#000000"),
+            (0.0, widget.needle_color or widget.color),
+        ):
             alpha = Image.new("L", (body.width * _SMOOTH, body.height * _SMOOTH), 0)
             box = (x - half - extra, top, x + half + extra, bottom)
             ImageDraw.Draw(alpha).rounded_rectangle(
@@ -473,6 +505,18 @@ def _own_scale(widget: Widget) -> _Scale:
         widget.high,
         (widget.low_color, widget.good_color, widget.high_color),
         widget.bar_color or widget.color,
+    )
+
+
+def _humidity_scale(widget: Widget) -> _Scale:
+    return _Scale(
+        0,
+        100,
+        widget.rh_zones,
+        widget.rh_low,
+        widget.rh_high,
+        (widget.rh_low_color, widget.rh_good_color, widget.rh_high_color),
+        widget.rh_bar_color or widget.color,
     )
 
 
