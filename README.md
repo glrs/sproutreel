@@ -1,8 +1,8 @@
 # Sproutreel
 
-Turns timelapse photos of plants into a video. It removes camera shake and flicker, turns the
-black cloth behind the plant fully black, and can draw the day, time, temperature and humidity
-onto the picture.
+Turns timelapse photos of plants into a video. It removes camera shake, flicker and grain,
+turns the black cloth behind the plant fully black, and can draw the day, time, temperature and
+humidity onto the picture.
 
 Runs on Apple silicon Macs and Linux. It needs Python 3.11 or newer; ffmpeg is included.
 
@@ -62,10 +62,12 @@ the time the camera stored, then by its file date.
    The timelapse as a whole shows where the bare cloth is. Results are cached and reused only
    while the photos stay the same.
 2. **Render.** Crop, brightness and background are decided for the whole video. Each photo is
-   then processed once at full quality and streamed to ffmpeg. The video is always rendered
-   again, so changed settings always count.
+   then processed once at full quality, averaged with its neighbours where nothing moves to
+   reduce grain, and streamed to ffmpeg. The video is always rendered again, so changed
+   settings always count.
 
-A finished video replaces an existing one only if it holds exactly one frame per photo.
+A finished video replaces an existing one only if it holds exactly one frame per photo. Photos that are
+damaged or almost black are left out and named in the summary.
 
 If memory is short, use `--workers 2` or a smaller `max_side` in the settings.
 

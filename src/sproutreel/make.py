@@ -15,9 +15,10 @@ from .encode import VideoWriter
 from .errors import SproutreelError
 from .manifest import PhotoList, Range, load_photos
 from .measure import Measurement, measure, measure_cached
+from .noise import reduce_noise, windows
 from .overlay import Overlay
-from .plan import Plan, make_plan
-from .render import render_photo
+from .plan import Plan, find_dark, make_plan
+from .render import light, render_photo
 from .settings import Settings
 from .threads import Progress, ordered_map
 
@@ -31,6 +32,7 @@ class Summary:
     measured: Measurement
     plan: Plan
     unaligned: list[str] = field(default_factory=list)
+    dark: list[str] = field(default_factory=list)  # almost black and left out
     camera_moves: list[str] = field(default_factory=list)  # first photo after each move
 
 
@@ -67,6 +69,12 @@ def make_video(
     if not measured.shots:
         raise SproutreelError(f"None of the {len(listed.photos)} photos can be read")
 
+    dark: list[str] = []
+    if settings.brightness.skip_dark:
+        found = find_dark(measured.shots, settings.brightness.window)
+        dark = [measured.shots[i].key for i in sorted(found)]
+        measured.shots = [s for i, s in enumerate(measured.shots) if i not in found]
+
     by_key = {photo.key: photo for photo in listed.photos}
     photos = [by_key[shot.key] for shot in measured.shots]
     plan = make_plan(measured, settings)
@@ -74,20 +82,38 @@ def make_video(
 
     shadows = settings.shadows
     darkeners = [
-        Darkener(cloth, plan.view, (plan.width, plan.height), shadows.strength, shadows.contrast)
+        Darkener(
+            cloth,
+            plan.view,
+            (plan.width, plan.height),
+            shadows.strength,
+            shadows.contrast,
+            shadows.reflections,
+        )
         if cloth and shadows.enabled
         else None
         for cloth in measured.cloths
     ]
 
-    def frame(i: int) -> np.ndarray:
+    def straighten(i: int) -> np.ndarray:
+        return render_photo(photos[i], measured.shots[i], plan, i)
+
+    def finish(item: tuple[int, tuple[list[np.ndarray], int]]) -> np.ndarray:
+        i, (images, middle) = item
+        # Neighbours need the image as it is, so it is copied before anything is drawn on it.
+        image = reduce_noise(images, middle) if len(images) > 1 else images[0]
         shot = measured.shots[i]
-        image = render_photo(photos[i], shot, plan, i, darkeners[shot.segment])
+        if darkener := darkeners[shot.segment]:
+            image = darkener.apply(image, light(shot, plan, i))
         overlay.draw(image, photos[i])
         return image
 
+    straight = ordered_map(straighten, range(len(photos)), workers)
+    reach = settings.noise.photos // 2 if settings.noise.enabled else 0
+    frames = ordered_map(finish, enumerate(windows(straight, reach)), workers)
+
     with VideoWriter(output, plan.width, plan.height, settings.video) as video:
-        for i, image in enumerate(ordered_map(frame, range(len(photos)), workers)):
+        for i, image in enumerate(frames):
             video.write(image)
             progress("Rendering", i + 1, len(photos))
 
@@ -100,5 +126,6 @@ def make_video(
         measured,
         plan,
         [s.key for s in shots if not s.aligned],
+        dark,
         [b.key for a, b in zip(shots, shots[1:], strict=False) if a.segment != b.segment],
     )

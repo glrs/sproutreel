@@ -40,7 +40,7 @@ SAMPLES = 40  # photos compared to find the plant
 GAMMA = 2.2
 
 # Raise this when a change in this file, align.py or cloth.py can change the results.
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 
 @dataclass
@@ -226,6 +226,14 @@ class _CameraFollower:
             if found is not None:
                 self._succeed(i, features, found @ reference.base, reference.segment)
                 return
+        # As the plant grows, less and less of the reference is left to match. A photo from
+        # shortly before still looks the same, and the small error of this step is removed later
+        # by the precise one. The photo still counts as a failure, so these never form a chain.
+        if self.last_good is not None:
+            good, transform, segment = self.last_good
+            link = rough_align(good, features)
+            if link is not None:
+                self.rough[i], self.segments[i] = link @ transform, segment
         self.failed = [*self.failed, (i, features)][-RUN:]
         if len(self.failed) < RUN or self.last_good is None:
             return
@@ -323,24 +331,28 @@ def _measure_segment(
         usable = still
     base = _linear(reference[usable]) + 1e-4
 
-    def refined(i: int) -> tuple[np.ndarray | None, float]:
-        small = read(i)
-        transform = rough[i]
-        if transform is not None and stabilize and i != anchor:
-            transform = refine(reference, small, transform, static)
-        seen = warp_to_reference(
-            small, transform if transform is not None else np.eye(3), reference.shape
-        )
+    def level(small: np.ndarray, transform: np.ndarray) -> float:
+        seen = warp_to_reference(small, transform, reference.shape)
         # Dark photos have few distinct tones, so a median would jump between them. The mean
         # of the middle part ignores odd pixels as well and has no steps.
         ratios = np.sort((_linear(seen[usable]) + 1e-4) / base)
         cut = len(ratios) // 5
-        level = float(ratios[cut : len(ratios) - cut].mean())
-        return transform, level
+        return float(ratios[cut : len(ratios) - cut].mean())
+
+    def refined(i: int) -> tuple[np.ndarray | None, float | None]:
+        transform = rough[i]
+        if transform is None:
+            return None, None
+        small = read(i)
+        if stabilize and i != anchor:
+            transform = refine(reference, small, transform, static)
+        return transform, level(small, transform)
 
     measured = list(ordered_map(refined, range(len(photos)), workers))
     transforms = _fill_gaps([t for t, _ in measured])
-    yield from zip(transforms, (level for _, level in measured), strict=True)
+    for i, (transform, (_, bright)) in enumerate(zip(transforms, measured, strict=True)):
+        # Brightness is only comparable in the right place, so these had to wait for one.
+        yield transform, level(read(i), transform) if bright is None else bright
 
 
 # --- Cache ---
