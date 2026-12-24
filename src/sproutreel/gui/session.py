@@ -35,7 +35,7 @@ from ..make import (
 )
 from ..manifest import IMAGE_SUFFIXES, PhotoList, Range
 from ..measure import Measurement
-from ..overlay import Overlay
+from ..overlay import Overlay, readings
 from ..settings import GapChoice, Settings, Widget, settings_from
 
 CLIP_SECONDS = 5
@@ -233,7 +233,13 @@ class Session:
             target = path.parent.stat().st_dev
             if target == Path.home().stat().st_dev:
                 return
-            if any(p.stat().st_dev == target for p in self.inputs):
+            # Also the photos of last time: they may not have been opened yet.
+            known = [*self.inputs, *map(Path, (recall() or {}).get("inputs") or [])]
+            drives = set()
+            for photos in known:
+                with suppress(OSError):
+                    drives.add(photos.stat().st_dev)
+            if target in drives:
                 raise SproutreelError(
                     "The original photos are on this drive, and Sproutreel saves nothing there. "
                     "Choose a folder on another drive."
@@ -357,7 +363,7 @@ class Session:
             photos, _ = self._shown(settings)
         if not 0 <= index < len(photos):
             raise SproutreelError("There is no such photo.")
-        overlay = Overlay(settings, width, height, photos[0].time)
+        overlay = Overlay(settings, width, height, photos[0].time, readings(photos))
         result = []
         for placed in overlay.tiles(photos[index]):
             if placed is None:
@@ -501,30 +507,50 @@ def _places() -> list[dict[str, str]]:
 # --- What was open last time ---
 
 
-def _memory_file() -> Path:
+def _config_file(name: str) -> Path:
     if custom := os.environ.get("SPROUTREEL_CONFIG"):
         folder = Path(custom)
     elif sys.platform == "darwin":
         folder = Path.home() / "Library" / "Application Support" / "sproutreel"
     else:
         folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "sproutreel"
-    return folder / "gui.json"
+    return folder / name
 
 
-def remember(data: dict[str, Any]) -> None:
-    path = _memory_file()
+def _save(name: str, data: dict[str, Any]) -> None:
+    path = _config_file(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.partial")
     partial.write_text(json.dumps(data), encoding="utf-8")
     partial.replace(path)
 
 
+def remember(data: dict[str, Any]) -> None:
+    _save("gui.json", data)
+
+
 def recall() -> dict[str, Any] | None:
     """The last session, or None if there is none or its settings no longer fit."""
     try:
-        data = json.loads(_memory_file().read_text(encoding="utf-8"))
+        data = json.loads(_config_file("gui.json").read_text(encoding="utf-8"))
         # Settings that are new since then get their defaults.
         data["settings"] = asdict(settings_from(data["settings"]))
         return data
     except (OSError, ValueError, KeyError, TypeError, SproutreelError):
         return None
+
+
+def save_look(theme: str, panel: int) -> None:
+    """How the page itself looks. The browser forgets it, as the address changes every time."""
+    _save("look.json", {"theme": theme, "panel": panel})
+
+
+def load_look() -> dict[str, Any]:
+    look = {"theme": "dark", "panel": 0}  # 0: the usual width
+    with suppress(OSError, ValueError, KeyError, TypeError):
+        saved = json.loads(_config_file("look.json").read_text(encoding="utf-8"))
+        look = {
+            "theme": "light" if saved["theme"] == "light" else "dark",
+            "panel": int(saved["panel"]),
+        }
+    return look

@@ -25,8 +25,8 @@ photos = 5           # how many photos to average; more is smoother and slower
 
 [shadows]
 enabled = true
-strength = 1.0       # 0 leaves the cloth as it is, 1 makes it black
-contrast = 10        # what is this much brighter than the bare cloth (0-255) stays
+strength = 1.0       # 0 leaves a dark background as it is, 1 makes it black
+contrast = 10        # what is this much brighter than the bare background (0-255) stays
 reflections = 25     # wide light spots up to this much brighter are darkened too; 0: off
 
 [gaps]
@@ -63,6 +63,10 @@ show_time = true     # say how much time is missing, in a close-up or fade
 # x = 0.97
 # y = 0.03
 # anchor = "top-right"
+# zones = "three"      # {temp} gets the color of its zone, as in a gauge, see below
+# low = 15
+# high = 30
+# rh_zones = "off"     # the same for {rh}, with rh_low, rh_high and so on
 
 # [[overlay]]
 # type = "gauge"
@@ -80,3 +84,40 @@ show_time = true     # say how much time is missing, in a close-up or fade
 # size = 0.025
 # color = "#FFFFFF"
 # opacity = 0.9
+# label_size = 0.03    # own height and color of the heading, the ticks and the needle;
+# label_color = ""     # 0 or empty: they follow size and color, which are for the value
+# tick_size = 0
+# tick_color = ""
+# needle_color = "#FFB020"
+# bar_color = ""       # empty: the same as color
+# pointer = "fill"     # or "needle", which leaves the bar as it is and points at the value
+# numbers = true       # the value as a number
+# ticks = false        # a scale along the bar
+# zones = "three"      # "off", "two" (good, too high), "two-low" (too low, good) or "three"
+# low = 18
+# high = 28
+# low_color = "#4AA3FF"
+# good_color = "#5CC46B"
+# high_color = "#F0564A"
+# backdrop = 0.5       # a box behind the element; 0: none, 1: solid
+# backdrop_color = "#000000"
+
+# Temperature and humidity in one element. A reading that no photo has is left out.
+# The settings above are for the temperature. The humidity always goes from 0 to 100 and has its
+# own rh_zones, rh_low, rh_high, rh_bar_color, rh_low_color, rh_good_color and rh_high_color.
+
+# [[overlay]]
+# type = "climate"
+# style = "circular"
+# min = 10
+# max = 35
+# zones = "two"
+# high = 28
+# rh_zones = "two-low"
+# rh_low = 40
+# rh_low_color = "#F0564A"
+# x = 0.97
+# y = 0.97
+# anchor = "bottom-right"
+# width = 0.12
+# size = 0.025

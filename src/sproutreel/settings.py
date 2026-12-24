@@ -68,11 +68,14 @@ class Shadows:
     reflections: int = field(default=25, metadata=_range(0, 100))
 
 
+ZONES = ("off", "two", "two-low", "three")
+
+
 @dataclass(frozen=True)
 class Widget:
     """One overlay element. Positions and sizes are fractions of the video's width or height."""
 
-    type: str = field(default="text", metadata=_choice("text", "day", "gauge"))
+    type: str = field(default="text", metadata=_choice("text", "day", "gauge", "climate"))
     x: float = field(default=0.03, metadata=_range(0, 1))
     y: float = field(default=0.03, metadata=_range(0, 1))
     anchor: str = field(
@@ -80,17 +83,47 @@ class Widget:
         metadata=_choice("top-left", "top-right", "bottom-left", "bottom-right", "center"),
     )
     size: float = field(default=0.035, metadata=_range(0.005, 0.5))  # text height
-    color: str = "#FFFFFF"
+    color: str = "#FFFFFF"  # of the text
     opacity: float = field(default=1.0, metadata=_range(0, 1))
+    # A box behind the element, for busy or bright pictures. 0: none, 1: solid.
+    backdrop: float = field(default=0.0, metadata=_range(0, 1))
+    backdrop_color: str = "#000000"
     text: str = ""  # text: the template; day: defaults to "Day {day}"; gauge: the value
-    # Gauges only
-    value: str = field(default="temp", metadata=_choice("temp", "rh"))
+    # Gauges and the combined "climate" element, which shows temperature and humidity
+    value: str = field(default="temp", metadata=_choice("temp", "rh"))  # gauge only
     style: str = field(default="linear", metadata=_choice("linear", "circular"))
-    min: float = 0.0
+    min: float = 0.0  # climate: of the temperature; humidity always goes from 0 to 100
     max: float = 100.0
     width: float = field(default=0.2, metadata=_range(0.01, 1))
     height: float = field(default=0.02, metadata=_range(0.005, 1))
     label: str = ""
+    # Sizes and colors of the other parts. 0 or empty: they follow `size` and `color`.
+    label_size: float = field(default=0.0, metadata=_range(0, 0.5))
+    label_color: str = ""
+    tick_size: float = field(default=0.0, metadata=_range(0, 0.5))
+    tick_color: str = ""
+    needle_color: str = ""
+    bar_color: str = ""  # empty: the same as the text
+    # fill: the bar is solid up to the value. needle: the bar stays, and a needle points at it.
+    pointer: str = field(default="fill", metadata=_choice("fill", "needle"))
+    numbers: bool = True  # the value as a number
+    ticks: bool = False  # a scale with numbers along the bar
+    # Color zones, also of {temp} in a text. two: good, and too high above `high`.
+    # two-low: too low below `low`, and good. three: all of them.
+    zones: str = field(default="off", metadata=_choice(*ZONES))
+    low: float = 18.0
+    high: float = 28.0
+    low_color: str = "#4AA3FF"
+    good_color: str = "#5CC46B"
+    high_color: str = "#F0564A"
+    # The same for the humidity in climate elements, and for {rh} in a text
+    rh_bar_color: str = ""
+    rh_zones: str = field(default="off", metadata=_choice(*ZONES))
+    rh_low: float = 40.0
+    rh_high: float = 70.0
+    rh_low_color: str = "#F0564A"
+    rh_good_color: str = "#5CC46B"
+    rh_high_color: str = "#4AA3FF"
 
 
 GAP_USES = ("stitch", "closeup", "fade", "dissolve", "split")

@@ -97,7 +97,7 @@ def _report(summary: Summary, settings: Settings) -> None:
     if plan.kept < 0.9995:
         print(f"Cropped to {plan.kept:.1%} of the photo's width to hide the camera shake")
     if settings.shadows.enabled and not any(summary.measured.cloths):
-        print("No dark cloth found, so the background was left as it is")
+        print("No dark background found, so it was left as it is")
     _list("Manifest lines ignored", listed.bad_lines)
     _list("In the manifest, but there is no such photo", listed.missing)
     _list("Found more than once, used once", listed.duplicates)

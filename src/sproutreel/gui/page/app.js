@@ -15,7 +15,7 @@ function h(tag, props = {}, ...children) {
     else if (key === "checked") node.checked = value;
     else node.setAttribute(key, value === true ? "" : value);
   }
-  node.append(...children.flat().filter((c) => c !== null && c !== undefined));
+  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 }
 
@@ -415,7 +415,10 @@ const loadPhotos = latest(async () => {
   const same = photos.names.indexOf(current);
   app.index = same >= 0 ? same : Math.min(app.index, photos.names.length - 1);
   $("position").max = photos.names.length - 1;
-  const name = baseName(photos.inputs[0]) + (photos.inputs.length > 1 ? " and more" : "");
+  const { inputs } = photos;
+  const name = inputs.length > 1 && inputs.every(isChunk)
+    ? plural(inputs.length, "chunk")
+    : baseName(inputs[0]) + (inputs.length > 1 ? " and more" : "");
   $("source").textContent = `${name}: ${plural(photos.names.length, "photo")}`;
   $("source").title = photos.inputs.join("\n");
   const count =
@@ -542,7 +545,7 @@ const USES = {
 
 // Words for the settings. A setting that is missing here still gets a control.
 const WORDS = {
-  stabilize: { title: "Remove camera shake", about: "Crops a little so that the edges stay hidden." },
+  stabilize: { title: "Remove camera shake", about: "Lines the photos up with each other, and crops a little so that the edges stay hidden." },
   "stabilize.min_keep": { 
     percent: true,
     label: "Keep at least",
@@ -564,20 +567,23 @@ const WORDS = {
     about: "Averages neighbouring photos wherever nothing moves.",
   },
   "noise.photos": { label: "Photos averaged", hint: "More photos remove more grain, but take longer." },
-  shadows: { title: "Darken the black cloth", about: "Turns the cloth behind the plant black." },
+  shadows: {
+    title: "Blacken a dark background",
+    about: "Turns a dark background, such as black cloth, fully black. The subject keeps its own shadows. Light backgrounds are left as they are.",
+  },
   "shadows.strength": { percent: true, label: "Strength", step: 0.01 },
   "shadows.contrast": {
-    label: "Keep what is brighter than the cloth by",
-    hint: "In tones from 0 to 255. Raise it to remove more, lower it to protect dim leaves.",
+    label: "Keep what is brighter by",
+    hint: "How much brighter than the bare background something must be to stay, in tones from 0 to 255. Raise it to remove more, lower it to protect dim details.",
   },
   "shadows.reflections": {
     label: "Darken wide reflections up to",
-    hint: "In tones above the bare cloth. 0 leaves reflections on the cloth as they are.",
+    hint: "Soft light spots on the background, up to this many tones brighter than it. 0 leaves them as they are.",
   },
   gaps: { title: "Missing photos", about: "What the video shows where photos are missing. Every real photo stays in." },
   "gaps.fill_up_to": {
     label: "Rebuild missing pictures, up to this many in a row",
-    hint: "Made from the photos on both sides. 0 is off. Up to 5 is hard to notice; from about 10, leaves can look doubled.",
+    hint: "Made from the photos on both sides. 0 is off. Up to 5 is hard to notice; from about 10, moving parts can look doubled.",
     soft: [0, 15],
   },
   "gaps.long": { label: "At long gaps", options: USES },
@@ -599,7 +605,35 @@ const WORDS = {
   },
   "video.preset": { label: "Encoding speed", hint: "Slower makes smaller files that look the same." },
   "widget.size": { percent: true, label: "Text height", step: 0.001, soft: [0.01, 0.15] },
-  "widget.color": { label: "Color", color: true },
+  "widget.color": { label: "Text color", color: true },
+  "widget.label_size": { percent: true, label: "Text height", step: 0.001, soft: [0.01, 0.15] },
+  "widget.label_color": { label: "Text color", color: true },
+  "widget.tick_size": { percent: true, label: "Text height", step: 0.001, soft: [0.005, 0.15] },
+  "widget.tick_color": { label: "Color", color: true },
+  "widget.needle_color": { label: "Needle color", color: true },
+  "widget.backdrop": { percent: true, label: "Box behind it", step: 0.01, hint: "Makes the element easier to read on a busy or bright picture. 0 shows no box." },
+  "widget.backdrop_color": { label: "Box color", color: true },
+  "widget.pointer": {
+    label: "Shows the value with",
+    options: { fill: "Filled bar", needle: "Needle" },
+    hint: "With a needle, the bar always shows all its color zones.",
+  },
+  "widget.numbers": { label: "Show the value as a number" },
+  "widget.ticks": { label: "Show a scale with ticks" },
+  // The settings of the humidity in a combined gauge have the same names, after "rh_".
+  ...Object.fromEntries(["widget.", "widget.rh_"].flatMap((start) => Object.entries({
+    zones: {
+      label: "Color zones",
+      options: { off: "Off", two: "Good, too high", "two-low": "Too low, good", three: "Too low, good, too high" },
+      hint: "A filled bar, or a reading in a text, takes the color of the zone that its value is in.",
+    },
+    low: { label: "Too low below", plain: true },
+    high: { label: "Too high above", plain: true },
+    bar_color: { label: "Bar color", color: true },
+    low_color: { label: "Too low", color: true },
+    good_color: { label: "Good", color: true },
+    high_color: { label: "Too high", color: true },
+  }).map(([name, words]) => [start + name, words]))),
   "widget.opacity": { percent: true, label: "Opacity", step: 0.01 },
   "widget.text": { label: "Text" },
   "widget.value": { label: "Shows", options: { temp: "Temperature", rh: "Humidity" } },
@@ -608,7 +642,7 @@ const WORDS = {
   "widget.max": { label: "Full at", plain: true },
   "widget.width": { percent: true, label: "Width", step: 0.005, soft: [0.01, 0.6] },
   "widget.height": { percent: true, label: "Height", step: 0.001, soft: [0.005, 0.1] },
-  "widget.label": { label: "Heading" },
+  "widget.label": { label: "Text" },
   "widget.x": { percent: true, label: "Across", plain: true, step: 0.001 },
   "widget.y": { percent: true, label: "Down", plain: true, step: 0.001 },
   "widget.anchor": {
@@ -621,6 +655,53 @@ const WORDS = {
   },
 };
 
+let tipCount = 0;
+let tipTimer;
+
+/** An info icon whose text shows on hover, focus or tap. `around` also shows it on hover. */
+function tip(text, around, about) {
+  const id = `tip-${++tipCount}`;
+  const icon = h(
+    "button",
+    {
+      type: "button", class: "tip", "aria-label": `About: ${about}`, "aria-describedby": id,
+      onfocus: () => icon.matches(":focus-visible") && showTip(icon, text),
+      onblur: hideTip,
+      onclick: () => showTip(icon, text),
+    },
+    h("span", { id, hidden: true }, text),
+  );
+  for (const area of [around, icon]) {
+    area.addEventListener("pointerenter", (e) => {
+      if (e.pointerType === "touch") return;
+      clearTimeout(tipTimer);
+      tipTimer = setTimeout(() => icon.isConnected && showTip(icon, text), area === icon ? 80 : 450);
+    });
+    area.addEventListener("pointerleave", (e) => {
+      if (e.pointerType !== "touch" && !icon.contains(e.relatedTarget)) hideTip();
+    });
+  }
+  return { icon, id };
+}
+
+function showTip(icon, text) {
+  clearTimeout(tipTimer);
+  const bubble = $("tip");
+  bubble.textContent = text;
+  bubble.hidden = false;
+  const at = icon.getBoundingClientRect();
+  const { width, height } = bubble.getBoundingClientRect();
+  const left = Math.min(at.left + at.width / 2 - width / 2, innerWidth - width - 8);
+  const above = at.bottom + 8 + height > innerHeight;
+  bubble.style.left = `${Math.max(8, left)}px`;
+  bubble.style.top = `${above ? at.top - height - 8 : at.bottom + 8}px`;
+}
+
+function hideTip() {
+  clearTimeout(tipTimer);
+  $("tip").hidden = true;
+}
+
 const readable = (name) => name[0].toUpperCase() + name.slice(1).replaceAll("_", " ");
 let fieldCount = 0;
 
@@ -628,14 +709,16 @@ let fieldCount = 0;
 function field(spec, path, value, change) {
   const words = WORDS[path] || {};
   const id = `field-${++fieldCount}`;
-  const label = h("label", { for: id }, words.label || readable(spec.name));
-  const hint = words.hint ? h("p", { class: "hint", id: `${id}-hint` }, words.hint) : null;
-  const described = hint ? `${id}-hint` : null;
+  const name = words.label || readable(spec.name);
+  const label = h("label", { for: id }, name);
+  const about = words.hint ? tip(words.hint, label, name) : null;
+  const described = about?.id;
+  const head = h("div", { class: "name" }, label, about?.icon);
 
   if (spec.type === "bool") {
-    const box = h("input", { type: "checkbox", id, checked: value, onchange: () => change(box.checked) });
+    const box = h("input", { type: "checkbox", id, checked: value, "aria-describedby": described, onchange: () => change(box.checked) });
     label.prepend(box);
-    return h("div", { class: "field check" }, label, hint);
+    return h("div", { class: "field check" }, head);
   }
   if (spec.choice) {
     const select = h(
@@ -644,7 +727,7 @@ function field(spec, path, value, change) {
       spec.choice.map((c) => h("option", { value: c }, words.options?.[c] || c)),
     );
     select.value = value;
-    return h("div", { class: "field" }, label, select, hint);
+    return h("div", { class: "field" }, head, select);
   }
   if (spec.type === "str") {
     if (words.color) {
@@ -652,13 +735,13 @@ function field(spec, path, value, change) {
         type: "color", id, value: /^#[0-9a-f]{6}$/i.test(value) ? value : "#ffffff",
         oninput: () => change(picker.value),
       });
-      return h("div", { class: "field" }, label, picker, hint);
+      return h("div", { class: "field" }, head, picker);
     }
     const text = h("input", {
       type: "text", id, value, spellcheck: "false", autocomplete: "off",
       "aria-describedby": described, oninput: () => change(text.value),
     });
-    return h("div", { class: "field" }, label, text, hint);
+    return h("div", { class: "field" }, head, text);
   }
 
   const whole = spec.type === "int";
@@ -705,9 +788,8 @@ function field(spec, path, value, change) {
   return h(
     "div",
     { class: "field" },
-    label,
+    head,
     slider ? h("div", { class: "pair" }, slider, number) : number,
-    hint,
   );
 }
 
@@ -749,10 +831,11 @@ function section(name) {
     },
     "Reset",
   );
-  group.append(h("div", { class: "head" }, h("h3", {}, heading), reset));
-  if (words.about) group.append(h("p", { class: "about" }, words.about));
+  const caption = h("h3", {}, heading);
+  const about = words.about ? tip(words.about, caption, title) : null;
+  group.append(h("div", { class: "head" }, caption, about?.icon, h("span", { class: "space" }), reset));
   if (name === "shadows" && app.photos?.cloth === false) {
-    group.append(h("p", { class: "about" }, "No dark cloth was found in these photos, so this changes nothing."));
+    group.append(h("p", { class: "about" }, "No dark background was found in these photos, so this changes nothing."));
   }
   for (const spec of specs) {
     if (spec.name !== "enabled") {
@@ -766,22 +849,45 @@ function widgetName(widget) {
   if (widget.type === "gauge") {
     return `${widget.style === "circular" ? "Dial" : "Bar"}: ${widget.value === "rh" ? "humidity" : "temperature"}`;
   }
+  if (widget.type === "climate") {
+    return `${widget.style === "circular" ? "Double dial" : "Double bar"}: temperature and humidity`;
+  }
   if (widget.type === "day") return `Day: ${widget.text || "Day {day}"}`;
   return `Text: ${widget.text || "(empty)"}`;
 }
 
+// What a gauge starts with, by what it shows.
+const READINGS = {
+  temp: { label: "Temperature", text: "{temp:.1f} °C", min: 10, max: 35, low: 18, high: 28, low_color: "#4AA3FF", high_color: "#F0564A" },
+  rh: { label: "Humidity", text: "{rh:.0f} %", min: 0, max: 100, low: 40, high: 70, low_color: "#F0564A", high_color: "#4AA3FF" },
+};
+
 const NEW = {
   Text: { type: "text", text: "{date} {time}", x: 0.03, y: 0.03, size: 0.035 },
   "Day counter": { type: "day", x: 0.97, y: 0.03, anchor: "top-right", size: 0.05 },
-  "Temperature bar": {
-    type: "gauge", value: "temp", label: "Temperature", text: "{temp:.1f} °C", min: 10, max: 35,
+  Temperature: {
+    type: "gauge", value: "temp", ...READINGS.temp,
     x: 0.03, y: 0.97, anchor: "bottom-left", height: 0.015, size: 0.025,
   },
-  "Humidity dial": {
-    type: "gauge", value: "rh", style: "circular", label: "Humidity", text: "{rh:.0f} %",
+  Humidity: {
+    type: "gauge", value: "rh", style: "circular", ...READINGS.rh,
     x: 0.97, y: 0.97, anchor: "bottom-right", width: 0.08, size: 0.025,
   },
+  "Temperature and humidity": {
+    type: "climate", style: "circular", min: 10, max: 35,
+    x: 0.97, y: 0.97, anchor: "bottom-right", width: 0.14, height: 0.015, size: 0.024,
+  },
 };
+
+/** Another reading for a gauge. What the person has not changed follows along. */
+function setReading(widget, value) {
+  const before = READINGS[widget.value];
+  for (const [key, usual] of Object.entries(READINGS[value])) {
+    if (widget[key] === before[key]) widget[key] = usual;
+  }
+  if (widget.max <= widget.min) Object.assign(widget, { min: READINGS[value].min, max: READINGS[value].max });
+  widget.value = value;
+}
 
 function addWidget(kind) {
   const widget = Object.fromEntries(app.start.schema.widget.map((s) => [s.name, s.default]));
@@ -794,18 +900,66 @@ function addWidget(kind) {
 }
 
 function removeWidget(i) {
-  app.settings.overlay.splice(i, 1);
-  app.chosen = -1;
-  showPanel();
-  changed({ overlayOnly: true });
+  replaceSettings({ ...app.settings, overlay: app.settings.overlay.toSpliced(i, 1) }, "Element removed.");
+}
+
+/** Other settings, with a way back. */
+function replaceSettings(settings, message) {
+  const before = app.settings;
+  const use = (next) => {
+    const zone = app.settings.timezone;
+    app.settings = next;
+    app.chosen = -1;
+    showPanel();
+    changed();
+    if (app.photos && zone !== next.timezone) openPhotos(app.source).catch((e) => problem("job", e.message));
+  };
+  use(settings);
+  notice(message, () => use(before));
+}
+
+let noticeTimer;
+
+function notice(message, undo) {
+  clearTimeout(noticeTimer);
+  const box = $("notice");
+  const hide = () => (box.hidden = true);
+  box.replaceChildren(
+    h("span", {}, message),
+    h("button", { type: "button", class: "link", onclick: () => { hide(); undo(); } }, "Undo"),
+  );
+  box.hidden = false;
+  noticeTimer = setTimeout(hide, 12000);
+}
+
+/** Settings of a gauge's parts that follow its text while they are 0 or empty. */
+const FOLLOWERS = {
+  size: { label_size: 1, tick_size: 0.7 },
+  color: { label_color: 1, tick_color: 1, needle_color: 1, bar_color: 1, rh_bar_color: 1 },
+};
+
+function shownValue(widget, name) {
+  for (const [leader, followers] of Object.entries(FOLLOWERS)) {
+    if (!widget[name] && followers[name]) {
+      return leader === "size" ? round(widget.size * followers[name], 6) : widget[leader];
+    }
+  }
+  return widget[name];
 }
 
 function widgetFields(i) {
   const widget = app.settings.overlay[i];
+  const gauge = widget.type === "gauge";
+  const climate = widget.type === "climate";
   const specs = Object.fromEntries(app.start.schema.widget.map((s) => [s.name, s]));
   const make = (name, after) =>
-    field(specs[name], `widget.${name}`, widget[name], (value) => {
+    field(specs[name], `widget.${name}`, shownValue(widget, name), (value) => {
+      // In the page every part has its own value, so the others stay as they are.
+      if (gauge || climate) {
+        for (const other of Object.keys(FOLLOWERS[name] || {})) widget[other] = shownValue(widget, other);
+      }
       if (name === "anchor") setAnchor(i, value);
+      else if (name === "value") setReading(widget, value);
       else widget[name] = value;
       changed({ overlayOnly: true });
       after?.();
@@ -834,25 +988,71 @@ function widgetFields(i) {
       token("{temp:.1f} °C", "Temperature"), token("{rh:.0f} %", "Humidity"), token("{name}", "File name"),
     ),
   );
+  const half = (...names) => h("div", { class: "half" }, names.map((name) => make(name)));
   const parts = [];
-  if (widget.type === "gauge") {
-    parts.push(h("div", { class: "half" }, make("value"), make("style", showPanel)));
-    parts.push(h("div", { class: "half" }, make("min"), make("max")));
-    parts.push(make("label"));
+  if (gauge) parts.push(h("div", { class: "half" }, make("value", showPanel), make("style", showPanel)));
+  if (climate) {
+    parts.push(make("style", showPanel));
+    const has = (values) => values?.some((v) => v !== null);
+    const { temp, rh } = app.photos || {};
+    if (app.photos && !(has(temp) && has(rh))) {
+      const only = has(temp) ? "Only the temperature is" : has(rh) ? "Only the humidity is" : "Neither reading is";
+      parts.push(h("p", { class: "about" }, `${only} known for these photos, so ${has(temp) || has(rh) ? "the other is left out" : "nothing is drawn"}.`));
+    }
   }
-  parts.push(text, make("size"));
-  if (widget.type === "gauge") {
+  /** Zones, limits and colors of one bar. `p` is what the names of its settings start with. */
+  const zones = (p) => {
+    const kind = widget[`${p}zones`];
+    const low = kind === "two-low" || kind === "three";
+    const high = kind === "two" || kind === "three";
+    const colors = kind === "off"
+      ? [(gauge || climate) && make(`${p}bar_color`)]
+      : [low && make(`${p}low_color`), make(`${p}good_color`), high && make(`${p}high_color`)];
+    return [
+      make(`${p}zones`, showPanel),
+      (low || high) && h("div", { class: "half" }, low && make(`${p}low`), high && make(`${p}high`)),
+      h("div", { class: "colors" }, colors),
+    ];
+  };
+  const part = (title, ...content) =>
+    h("div", { class: "part", role: "group", "aria-label": title }, h("h4", {}, title), ...content);
+  if (gauge || climate) {
     parts.push(make("width"));
     if (widget.style === "linear") parts.push(make("height"));
+    parts.push(make("pointer", showPanel));
+    if (widget.pointer === "needle") parts.push(make("needle_color"));
+    if (gauge) parts.push(part("Bar", half("min", "max"), ...zones("")));
+    else parts.push(part("Temperature", half("min", "max"), ...zones("")), part("Humidity", ...zones("rh_")));
+    const value = widget.numbers ? [gauge && text, make("size"), make("color")] : [];
+    const ticks = widget.ticks ? [make("tick_size"), make("tick_color")] : [];
+    parts.push(
+      part("Heading", make("label"), make("label_size"), make("label_color")),
+      part("Value", make("numbers", showPanel), ...value),
+      part("Ticks", make("ticks", showPanel), ...ticks),
+    );
+  } else {
+    // Zones only for the readings that the text has
+    const readings = [["temp", part("Temperature", ...zones(""))], ["rh", part("Humidity", ...zones("rh_"))]];
+    const showReadings = () => {
+      for (const [name, node] of readings) node.hidden = !new RegExp(`\\{${name}\\b`).test(input.value);
+    };
+    input.addEventListener("input", showReadings);
+    showReadings();
+    parts.push(text, make("size"), make("color"), ...readings.map(([, node]) => node));
   }
-  parts.push(h("div", { class: "half" }, make("color")), make("opacity"));
-  parts.push(make("anchor", showPanel), h("div", { class: "half" }, make("x"), make("y")));
+  parts.push(make("opacity"), make("backdrop", () => toggleBox()));
+  const box = make("backdrop_color");
+  const toggleBox = () => (box.hidden = !widget.backdrop);
+  toggleBox();
+  parts.push(box);
+  parts.push(make("anchor", showPanel), half("x", "y"));
   return h(
     "section",
     { class: "group" },
     h(
       "div", { class: "head" },
       h("h3", {}, widgetName(widget).split(":")[0]),
+      h("span", { class: "space" }),
       h("button", { type: "button", class: "link", onclick: () => removeWidget(i) }, "Remove"),
     ),
     parts,
@@ -864,7 +1064,13 @@ function overlayPanel() {
   const parts = [
     h(
       "section", { class: "group" },
-      h("h3", {}, "Elements"),
+      h("div", { class: "head" },
+        h("h3", {}, "Elements"),
+        h("span", { class: "space" }),
+        overlay.length > 0 && h("button", {
+          type: "button", class: "link",
+          onclick: () => replaceSettings({ ...app.settings, overlay: [] }, "Overlay cleared."),
+        }, "Remove all")),
       overlay.length
         ? h(
             "ul", { class: "elements" },
@@ -883,9 +1089,11 @@ function overlayPanel() {
     ),
   ];
   if (overlay[app.chosen]) parts.push(widgetFields(app.chosen));
+  const zoneLabel = h("label", { for: "zone" }, "Time zone");
+  const zoneTip = tip("For the date and time in the overlay. Changing it opens the photos again.", zoneLabel, "Time zone");
   const zone = h("input", {
     type: "text", id: "zone", list: "zones", value: app.settings.timezone, autocomplete: "off",
-    placeholder: "This computer's", "aria-describedby": "zone-hint",
+    placeholder: "This computer's", "aria-describedby": zoneTip.id,
     onchange: () => {
       const wanted = zone.value.trim();
       if (wanted && !app.start.zones.includes(wanted)) {
@@ -904,9 +1112,9 @@ function overlayPanel() {
   });
   parts.push(
     h("section", { class: "group" }, h("h3", {}, "Date and time"),
-      h("div", { class: "field" }, h("label", { for: "zone" }, "Time zone"), zone,
+      h("div", { class: "field" }, h("div", { class: "name" }, zoneLabel, zoneTip.icon), zone,
         h("datalist", { id: "zones" }, app.start.zones.map((z) => h("option", { value: z }))),
-        h("p", { class: "hint", id: "zone-hint" }, "Changing it opens the photos again."))),
+        )),
   );
   return parts;
 }
@@ -1003,6 +1211,7 @@ function unmeasured() {
 }
 
 function showPanel() {
+  hideTip();
   const panel = $("panel");
   const top = panel.scrollTop;
   const sections = Object.keys(app.start.schema.sections);
@@ -1059,21 +1268,39 @@ function dialog(title, content, buttons) {
   return { fail, main: row[row.length - 1] };
 }
 
-/** Folders of this computer. The browser's own file window cannot tell where a folder is. */
-function fileBrowser(kind, start, { onfolder, onfile }) {
-  const crumbs = h("div", { class: "crumbs" });
+/**
+ * Folders of this computer. The browser's own file window cannot tell where a folder is.
+ * With `picked`, a set of paths, files are ticked instead of opened.
+ */
+function fileBrowser(kind, start, { onfolder, onfile, picked }) {
+  const crumbs = h("nav", { class: "crumbs", "aria-label": "Folder" });
   const places = h("div", {});
   const list = h("div", {});
   const node = [crumbs, h("div", { class: "browser" }, places, list)];
+  const pickable = (path, f) => {
+    const box = h("input", { type: "checkbox", checked: picked.has(path) });
+    box.addEventListener("change", () => {
+      if (box.checked) picked.add(path);
+      else picked.delete(path);
+      onfile(path);
+    });
+    return h("label", { class: "pick" }, box, h("span", {}, f.name), h("span", { class: "muted" }, fileSize(f.bytes)));
+  };
   async function show(path) {
     const data = await api("browse", { path, kind });
     const link = (target, name, style) =>
       h("button", { type: "button", class: style, title: target, onclick: () => show(target).catch(failed) }, name);
-    crumbs.replaceChildren(...data.parents.map((p) => link(p.path, p.name)));
+    crumbs.replaceChildren(
+      ...data.parents.flatMap((p, i) => [
+        i > 0 && h("span", { "aria-hidden": "true" }, "›"),
+        link(p.path, i ? p.name : "Computer"),
+      ]).filter(Boolean),
+    );
+    crumbs.lastChild.setAttribute("aria-current", "true");
     places.replaceChildren(...data.places.map((p) => link(p.path, p.name)));
     const files = data.files.map((f) =>
-      onfile
-        ? h("button", { type: "button", onclick: () => onfile(join(data.path, f.name)) }, f.name)
+      picked ? pickable(join(data.path, f.name), f)
+        : onfile ? h("button", { type: "button", onclick: () => onfile(join(data.path, f.name)) }, f.name)
         : h("span", { class: "file", title: f.name }, f.name),
     );
     if (data.photos) files.unshift(h("span", { class: "file" }, plural(data.photos, "loose photo")));
@@ -1088,6 +1315,14 @@ function fileBrowser(kind, start, { onfolder, onfile }) {
   return node;
 }
 
+function fileSize(bytes) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  return `${Math.ceil(bytes / 1000)} kB`;
+}
+
+const isChunk = (path) => /\.(tar\.gz|tgz|tar)$/i.test(path);
+
 const parent = (path) => path.replace(/\/[^/]*\/?$/, "") || "/";
 
 function chooseField(label, value, hint) {
@@ -1098,26 +1333,32 @@ function chooseField(label, value, hint) {
 
 function openDialog() {
   const { source } = app;
-  let folder = source.inputs[0];
-  const found = h("p", { class: "muted" });
-  const several = source.inputs.length > 1;
+  const now = source.inputs[0];
+  const found = h("p", { class: "muted", role: "status" });
   const from = chooseField("From (optional)", source.from || "");
   const to = chooseField("To (optional)", source.to || "");
-  // Several chunks can only be named on the command line. Browsing replaces them.
-  let inputs = several ? source.inputs : null;
-  let first = true;
-  const browser = fileBrowser("photos", folder ? (/\.(tar\.gz|tgz|tar)$/i.test(folder) ? parent(folder) : folder) : app.start.home, {
+  const picked = new Set(source.inputs.filter(isChunk));
+  let folder = null;
+  const describe = () => {
+    const holds = [];
+    if (folder.photos) holds.push(plural(folder.photos, "photo"));
+    if (folder.files.length) holds.push(plural(folder.files.length, "chunk"));
+    if (picked.size) found.textContent = `Only ${picked.size === 1 ? "the ticked chunk" : "the ticked chunks"} will be opened.`;
+    else if (!holds.length) found.textContent = "This folder holds no photos or chunks. Open the one that does.";
+    else found.textContent = `This folder holds ${holds.join(" and ")}.${folder.files.length ? " Tick a chunk to open only that." : ""}`;
+    box.main.textContent = picked.size ? `Open ${plural(picked.size, "chunk")}` : "Open this folder";
+    box.main.disabled = !picked.size && !holds.length;
+  };
+  const start = now ? (isChunk(now) ? parent(now) : now) : app.start.home;
+  const browser = fileBrowser("photos", start, {
+    picked,
+    onfile: describe,
     onfolder: (data) => {
-      if (!first || !several) inputs = [data.path];
-      first = false;
-      folder = data.path;
-      const parts = [];
-      if (data.photos) parts.push(plural(data.photos, "photo"));
-      if (data.files.length) parts.push(plural(data.files.length, "chunk"));
-      found.textContent = parts.length
-        ? `This folder holds ${parts.join(" and ")}.`
-        : "This folder holds no photos or chunks. Open the one that does.";
-      box.main.disabled = !parts.length && inputs.length === 1;
+      folder = data;
+      // Only what can be seen in the list stays ticked.
+      const here = new Set(data.files.map((f) => join(data.path, f.name)));
+      for (const path of picked) if (!here.has(path)) picked.delete(path);
+      describe();
     },
   });
   const box = dialog(
@@ -1133,7 +1374,12 @@ function openDialog() {
       {
         label: "Open this folder",
         primary: true,
-        run: () => openPhotos({ inputs, from: from.input.value.trim(), to: to.input.value.trim() }),
+        run: () =>
+          openPhotos({
+            inputs: picked.size ? [...picked].sort() : [folder.path],
+            from: from.input.value.trim(),
+            to: to.input.value.trim(),
+          }),
       },
     ],
   );
@@ -1234,10 +1480,8 @@ function makeDialog() {
 }
 
 function finished(result) {
-  const megabytes = result.bytes / 1e6;
-  const size = megabytes >= 1 ? `${Math.round(megabytes)} MB` : `${Math.ceil(result.bytes / 1000)} kB`;
   const lines = [
-    `${plural(result.frames, "frame")}, ${clock(result.seconds)}, ${result.width}×${result.height}, ${size}.`,
+    `${plural(result.frames, "frame")}, ${clock(result.seconds)}, ${result.width}×${result.height}, ${fileSize(result.bytes)}.`,
   ];
   if (result.kept < 0.9995) lines.push(`Cropped to ${(result.kept * 100).toFixed(1)} % of the photo's width to hide the camera shake.`);
   if (result.unaligned) lines.push(`${plural(result.unaligned, "photo")} could not be aligned, so their position is estimated.`);
@@ -1285,6 +1529,61 @@ function notesDialog() {
   dialog("Notes about these photos", [h("div", { class: "notes" }, parts)], [{ label: "Close", primary: true }]);
 }
 
+// --- Look of the page ---
+
+const look = { theme: "dark", panel: 0 };
+const PANEL = { usual: 330, least: 280 };
+const saveLook = later(() => api("look", look).catch(() => {}), 400);
+
+function applyLook() {
+  document.documentElement.dataset.theme = look.theme;
+  const next = look.theme === "dark" ? "bright" : "dark";
+  $("theme").setAttribute("aria-label", `Use the ${next} look`);
+  $("theme").title = `Use the ${next} look`;
+  const most = Math.max(PANEL.least, Math.round(innerWidth * 0.6));
+  const width = Math.min(most, Math.max(PANEL.least, look.panel || PANEL.usual));
+  document.documentElement.style.setProperty("--panel-width", `${width}px`);
+  const edge = $("edge");
+  edge.setAttribute("aria-valuemin", PANEL.least);
+  edge.setAttribute("aria-valuemax", most);
+  edge.setAttribute("aria-valuenow", width);
+  return width;
+}
+
+function wireLook() {
+  const edge = $("edge");
+  const resize = (width) => {
+    look.panel = Math.round(width);
+    look.panel = applyLook();
+    layout();
+    saveLook();
+  };
+  edge.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    edge.setPointerCapture(e.pointerId);
+    edge.focus({ preventScroll: true });
+    const from = e.clientX + $("side").offsetWidth;
+    const move = (m) => resize(from - m.clientX);
+    edge.addEventListener("pointermove", move);
+    edge.addEventListener("lostpointercapture", () => edge.removeEventListener("pointermove", move), { once: true });
+  });
+  edge.addEventListener("dblclick", () => resize(PANEL.usual));
+  edge.addEventListener("keydown", (e) => {
+    const by = { ArrowLeft: 20, ArrowRight: -20 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    e.stopPropagation();
+    resize($("side").offsetWidth + by);
+  });
+  $("theme").onclick = () => {
+    look.theme = look.theme === "dark" ? "light" : "dark";
+    applyLook();
+    saveLook();
+  };
+  addEventListener("resize", applyLook);
+}
+
 // --- Start ---
 
 function toggle(button, key) {
@@ -1294,6 +1593,10 @@ function toggle(button, key) {
 }
 
 function wire() {
+  wireLook();
+  $("reset-settings").onclick = () =>
+    replaceSettings(structuredClone(app.start.defaults), "All settings are back to the defaults.");
+  $("panel").addEventListener("scroll", hideTip);
   $("source").onclick = $("empty-open").onclick = openDialog;
   $("notes").onclick = notesDialog;
   $("load-settings").onclick = loadDialog;
@@ -1332,6 +1635,7 @@ function wire() {
     };
   }
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideTip();
     if (e.metaKey || e.ctrlKey || e.altKey || $("dialog").open || !$("player").hidden) return;
     if (e.target.closest("input:not([type=checkbox]), select, textarea")) return;
     if (e.key === "ArrowLeft") go(app.index - (e.shiftKey ? 10 : 1));
@@ -1351,6 +1655,8 @@ async function begin() {
   wire();
   app.start = await api("start");
   const { given, last, defaults } = app.start;
+  Object.assign(look, app.start.look);
+  applyLook();
   app.settings = structuredClone(given.settings || last?.settings || defaults);
   app.output = last?.output || "";
   if (last) app.source = { inputs: last.inputs || [], from: last.from || "", to: last.to || "" };

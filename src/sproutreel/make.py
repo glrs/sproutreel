@@ -30,7 +30,7 @@ from .gaps import (
 from .manifest import PhotoList, Range, load_photos
 from .measure import Measurement, measure, measure_cached
 from .noise import reduce_noise, windows
-from .overlay import Overlay
+from .overlay import Overlay, readings
 from .plan import Plan, find_dark, make_plan
 from .render import light, render_photo
 from .settings import Settings
@@ -133,7 +133,9 @@ class Renderer:
         by_key = {photo.key: photo for photo in listed.photos}
         self.photos = [by_key[shot.key] for shot in self.measured.shots]
         self.plan = plan = like.plan if like else make_plan(self.measured, settings)
-        self.overlay = Overlay(settings, plan.width, plan.height, self.photos[0].time)
+        self.overlay = Overlay(
+            settings, plan.width, plan.height, self.photos[0].time, readings(self.photos)
+        )
         self.reach = settings.noise.photos // 2 if settings.noise.enabled else 0
         shadows = settings.shadows
         self.darkeners = [
