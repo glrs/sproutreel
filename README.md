@@ -161,8 +161,8 @@ uv pip install . --group package
 .venv/bin/python packaging/smoke_test.py dist/sproutreel   # or the program inside the app
 ```
 
-GitHub builds and tests both programs when a pull request changes the packaging. Pushing a tag
-such as `v0.2.0` also publishes them as a release.
+GitHub builds and tests both programs when a pull request changes the packaging. When a release
+is published on GitHub, it builds them again and adds them to the release a few minutes later.
 
 The code before the rewrite is under the tag `legacy-tlpx`.
 
