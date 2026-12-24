@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sproutreel</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Sproutreel</h1>
+  <button id="source" class="quiet" type="button">Open photos…</button>
+  <button id="notes" class="quiet" type="button" hidden></button>
+  <span class="space"></span>
+  <button id="load-settings" class="quiet" type="button">Load settings…</button>
+  <button id="save-settings" class="quiet" type="button">Save settings…</button>
+  <button id="make" class="primary" type="button" disabled>Make video…</button>
+</header>
+
+<div id="job" role="status" hidden>
+  <div id="job-bar"></div>
+  <span id="job-text"></span>
+  <button id="job-stop" type="button">Stop</button>
+</div>
+
+<main>
+  <section id="stage" aria-label="Preview">
+    <div id="empty" hidden>
+      <h2>Open a timelapse</h2>
+      <p>Choose a folder with photos or packed chunks. Your originals are only read, never changed.</p>
+      <div class="row">
+        <button id="empty-open" class="primary" type="button">Open photos…</button>
+        <button id="empty-last" type="button" hidden></button>
+      </div>
+    </div>
+    <div id="view" hidden>
+      <div id="canvas"><img id="frame" alt="Preview of the current frame" draggable="false"><div id="layer"></div></div>
+    </div>
+    <div id="player" hidden>
+      <video id="video" controls loop playsinline></video>
+      <button id="player-close" type="button">Back to the preview</button>
+    </div>
+    <p id="problem" role="alert" hidden></p>
+  </section>
+
+  <aside aria-label="Adjustments">
+    <div role="tablist" id="tabs">
+      <button role="tab" type="button" data-tab="picture" id="tab-picture" aria-controls="panel">Picture</button>
+      <button role="tab" type="button" data-tab="overlay" id="tab-overlay" aria-controls="panel">Overlay</button>
+      <button role="tab" type="button" data-tab="video" id="tab-video" aria-controls="panel">Video</button>
+    </div>
+    <div id="panel" role="tabpanel"></div>
+  </aside>
+</main>
+
+<footer id="timeline" hidden>
+  <div id="transport">
+    <button id="previous" type="button" aria-label="Previous photo" title="Previous photo (←)">‹</button>
+    <button id="next" type="button" aria-label="Next photo" title="Next photo (→)">›</button>
+    <button id="clip" type="button" title="Makes and plays 5 seconds from here at a small size">Play 5 s from here</button>
+    <label class="time">Video time <input id="at" type="text" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+    <span id="readout"></span>
+    <span class="space"></span>
+    <button id="compare" type="button" aria-pressed="false" title="Shows the photo without the brightness and background changes (B)">Before</button>
+    <button id="actual" type="button" aria-pressed="false" title="Shows every pixel of the finished video (F)">Full size</button>
+  </div>
+  <div id="track">
+    <div id="marks" aria-hidden="true"></div>
+    <input id="position" type="range" min="0" max="0" value="0" aria-label="Photo">
+  </div>
+</footer>
+
+<dialog id="dialog"></dialog>
+</body>
+</html>

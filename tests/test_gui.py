@@ -1,0 +1,275 @@
+import http.client
+import json
+import threading
+import time
+from dataclasses import asdict, replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+from conftest import Plant, decode, numbered_photo, read_number
+
+from sproutreel.errors import SproutreelError
+from sproutreel.gui import session as session_module
+from sproutreel.gui.server import GuiServer
+from sproutreel.gui.session import Session, recall, schema
+from sproutreel.make import Renderer, list_photos, measure_photos
+from sproutreel.settings import Settings, Widget, parse_settings, settings_from, settings_text
+
+PLAIN = parse_settings(
+    "stabilize.enabled=false\nbrightness.enabled=false\nshadows.enabled=false\n"
+    "video.preset='ultrafast'"
+)
+
+
+@pytest.fixture(autouse=True)
+def own_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPROUTREEL_CONFIG", str(tmp_path / "config"))
+
+
+class Client:
+    def __init__(self, server):
+        self.server = server
+        self.headers = {
+            "Host": f"127.0.0.1:{server.server_port}",
+            "Cookie": f"{server.cookie}={server.token}",
+            "Content-Type": "application/json",
+        }
+
+    def ask(self, method, path, body=None, **headers):
+        link = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
+        send = {k: v for k, v in (self.headers | headers).items() if v is not None}
+        link.request(method, path, body, send)
+        answer = link.getresponse()
+        data = answer.read()
+        link.close()
+        return answer, data
+
+    def post(self, action, status=200, **data):
+        answer, body = self.ask("POST", f"/api/{action}", json.dumps(data))
+        assert answer.status == status, body
+        return body if answer.headers["Content-Type"] == "image/jpeg" else json.loads(body)
+
+    def wait(self, ended):
+        for _ in range(600):
+            state = self.post("state")
+            if state["jobsEnded"] >= ended and not state["job"]:
+                return state
+            time.sleep(0.05)
+        raise AssertionError("the job did not end")
+
+
+@pytest.fixture
+def client():
+    session = Session(2)
+    server = GuiServer(session, {})
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,))
+    thread.start()
+    yield Client(server)
+    server.shutdown()
+    thread.join()
+    server.server_close()
+    session.close()
+
+
+@pytest.fixture
+def photos(tmp_path):
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    for i in range(12):
+        numbered_photo(folder / f"{i}.png", i, mtime=1000 + i * 60 + (3600 if i > 7 else 0))
+    return folder
+
+
+def opened(client, folder, settings=PLAIN):
+    client.post("open", inputs=[str(folder)], settings=asdict(settings))
+    state = client.wait(1)
+    assert state["last"]["ok"], state["last"]
+    return client.post("photos", settings=asdict(settings))
+
+
+def test_only_the_opened_page_gets_in(client):
+    port = client.server.server_port
+    assert client.ask("GET", "/")[0].status == 200
+    assert client.ask("GET", "/", Cookie=None)[0].status == 403
+    assert client.ask("GET", "/api/video", Cookie=None)[0].status == 403
+    assert client.ask("GET", "/", Host=f"evil.example:{port}")[0].status == 403
+    assert client.ask("POST", "/api/state", "{}", Cookie=None)[0].status == 403
+    # A form on another website can only send other content types.
+    assert client.ask("POST", "/api/state", "{}", **{"Content-Type": "text/plain"})[0].status == 403
+    assert client.ask("GET", "/?token=wrong", Cookie=None)[0].status == 403
+    answer, _ = client.ask("GET", f"/?token={client.server.token}", Cookie=None)
+    assert answer.status == 303
+    assert "HttpOnly; SameSite=Strict" in answer.headers["Set-Cookie"]
+
+
+def test_photos_gaps_and_frames(client, photos):
+    listed = opened(client, photos)
+    assert listed["measured"]
+    assert listed["names"] == [f"{i}.png" for i in range(12)]
+    assert [(g["after"], g["missing"]) for g in listed["gaps"]] == [(7, 60)]
+    ask = {"version": listed["version"], "settings": asdict(PLAIN), "side": 320}
+    for i in (0, 5, 11):
+        image = cv2.imdecode(np.frombuffer(client.post("frame", index=i, **ask), np.uint8), 1)
+        assert read_number(image) == i
+    assert client.post("frame", 400, index=12, **ask)["error"] == "There is no such photo."
+    ask["version"] -= 1
+    assert client.post("frame", 409, index=0, **ask)["outdated"]
+
+
+def test_preview_is_what_the_video_shows(client, tmp_path):
+    Plant().shoot(tmp_path / "plant", 12, gain=lambda i: 1 + 0.2 * (i % 2))
+    settings = settings_from({"overlay": [{"type": "day", "x": 0.5, "y": 0.5, "opacity": 0.8}]})
+    version = opened(client, tmp_path / "plant", settings)["version"]
+    ask = {"version": version, "index": 7, "settings": asdict(settings)}
+    preview = cv2.imdecode(np.frombuffer(client.post("frame", side=4000, **ask), np.uint8), 1)
+    height, width = preview.shape[:2]
+    inputs = [tmp_path / "plant"]
+    listed = list_photos(inputs, settings)
+    renderer = Renderer(listed, measure_photos(inputs, listed, settings), settings)
+    assert (width, height) == (renderer.plan.width, renderer.plan.height)
+    assert np.abs(preview.astype(int) - renderer.picture(7)).mean() < 1.5
+
+    (box,) = client.post("overlay", width=width, height=height, **ask)
+    changed = np.any(renderer.frame(7) != renderer.picture(7), axis=2)
+    rows, columns = np.nonzero(changed)
+    assert box["x"] * width <= columns.min() and box["y"] * height <= rows.min()
+    assert (box["x"] + box["w"]) * width >= columns.max() + 1
+    assert (box["y"] + box["h"]) * height >= rows.max() + 1
+    assert box["w"] < 0.2
+
+
+def test_video_and_clip(client, photos, tmp_path):
+    opened(client, photos)
+    settings = replace(PLAIN, video=replace(PLAIN.video, fps=1.0))
+    client.post("clip", index=4, settings=asdict(settings))
+    state = client.wait(2)
+    assert state["last"]["result"] == {"first": 4, "frames": 5}
+    clip = client.server.session.clip
+    assert [read_number(f) for f in decode(clip)] == [4, 5, 6, 7, 8]
+
+    target = tmp_path / "v.mp4"
+    target.write_bytes(b"old")
+    ask = {"output": str(target), "settings": asdict(PLAIN)}
+    assert client.post("render", 409, **ask)["exists"]
+    assert target.read_bytes() == b"old"
+    client.post("render", overwrite=True, **ask)
+    assert client.wait(3)["last"]["result"]["frames"] == 12
+    assert [read_number(f) for f in decode(target)] == list(range(12))
+
+    data = target.read_bytes()
+    answer, body = client.ask("GET", "/api/video?which=final", Range="bytes=10-19")
+    assert (answer.status, body) == (206, data[10:20])
+    assert answer.headers["Content-Range"] == f"bytes 10-19/{len(data)}"
+    answer, body = client.ask("GET", "/api/video?which=final", Range="bytes=-5")
+    assert (answer.status, body) == (206, data[-5:])
+    assert client.ask("GET", "/api/video?which=final")[1] == data
+    assert client.ask("GET", "/api/video?which=final", Range="bytes=99999999-")[0].status == 416
+
+
+def test_stopping_keeps_the_old_video(client, photos, tmp_path, monkeypatch):
+    opened(client, photos)
+    rendering = threading.Event()
+    picture = Renderer.picture
+
+    def slow(self, i):
+        rendering.set()
+        time.sleep(0.1)
+        return picture(self, i)
+
+    monkeypatch.setattr(Renderer, "picture", slow)
+    target = tmp_path / "v.mp4"
+    target.write_bytes(b"old")
+    client.post("render", output=str(target), settings=asdict(PLAIN), overwrite=True)
+    assert rendering.wait(10)
+    assert "stop it first" in client.post("clip", 400, index=0, settings=asdict(PLAIN))["error"]
+    client.post("stop")
+    assert client.wait(2)["last"]["stopped"]
+    assert target.read_bytes() == b"old"
+    assert not list(tmp_path.glob(".*partial*"))
+
+
+def test_failed_open_is_explained_and_keeps_the_photos(client, photos, tmp_path):
+    opened(client, photos)
+    (tmp_path / "empty").mkdir()
+    client.post("open", inputs=[str(tmp_path / "empty")], settings=asdict(PLAIN))
+    assert "No photos found" in client.wait(2)["last"]["error"]
+    assert len(client.post("photos", settings=asdict(PLAIN))["names"]) == 12
+
+
+def test_nothing_is_saved_on_the_drive_with_the_photos(monkeypatch, tmp_path):
+    """The home folder is on one drive, and the photos are on another."""
+    session = Session()
+    session.inputs = [Path("/usb/photos")]
+    drives = {"/usb": 2, "/other": 3}
+
+    def stat(path, **_):
+        return SimpleNamespace(st_dev=drives.get("/".join(str(path).split("/")[:2]), 1))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session_module.Path, "stat", stat)
+        patch.setattr(session_module.Path, "home", lambda: Path("/home/me"))
+        with pytest.raises(SproutreelError, match="saves nothing there"):
+            session.check_place(Path("/usb/videos/v.mp4"))
+        session.check_place(Path("/other/v.mp4"))
+        session.check_place(Path("/home/me/v.mp4"))
+        session.inputs = [Path("/home/me/photos")]
+        session.check_place(Path("/home/me/photos/v.mp4"))
+    session.close()
+
+
+def test_saving_settings(client, tmp_path):
+    settings = settings_from({"shadows": {"strength": 0.5}, "overlay": [{"text": "Hej"}]})
+    path = tmp_path / "s.toml"
+    client.post("settings/write", path=str(path), settings=asdict(settings))
+    assert parse_settings(path.read_text(encoding="utf-8")) == settings
+    assert client.post("settings/read", path=str(path)) == json.loads(json.dumps(asdict(settings)))
+    ask = {"path": str(path), "settings": asdict(Settings())}
+    assert client.post("settings/write", 409, **ask)["exists"]
+    client.post("settings/write", overwrite=True, **ask)
+    assert parse_settings(path.read_text(encoding="utf-8")) == Settings()
+    assert (
+        "must end in .toml" in client.post("settings/write", 400, **ask | {"path": "/x"})["error"]
+    )
+    assert [p.name for p in tmp_path.glob("*s.toml*")] == ["s.toml"]
+
+
+def test_settings_survive_being_written():
+    settings = settings_from(
+        {
+            "timezone": "Europe/Stockholm",
+            "video": {"fps": 12.5, "crf": 20, "preset": "slow"},
+            "stabilize": {"enabled": False},
+            "overlay": [
+                {"type": "text", "text": 'Quote " slash \\ line\nbreak \x7f °C {temp:.1f}'},
+                {"type": "gauge", "value": "rh", "style": "circular", "opacity": 0.25, "min": -5},
+            ],
+        }
+    )
+    assert parse_settings(settings_text(settings)) == settings
+    assert parse_settings(settings_text(Settings())) == Settings()
+
+
+def test_schema_lists_every_setting():
+    data = schema()
+    assert json.loads(json.dumps(data)) == data
+    defaults = asdict(Settings())
+    for name, fields in data["sections"].items():
+        assert {f["name"]: f["default"] for f in fields} == defaults.pop(name)
+    assert set(defaults) == {"timezone", "overlay"}  # these have their own controls
+    assert {f["name"]: f["default"] for f in data["widget"]} == asdict(Widget())
+
+
+def test_browse_and_remember(client, photos):
+    (photos / "a.tar.gz").write_bytes(b"")
+    (photos / "inside").mkdir()
+    (photos / ".hidden").mkdir()
+    found = client.post("browse", path=str(photos), kind="photos")
+    assert (found["photos"], found["folders"]) == (12, ["inside"])
+    assert [f["name"] for f in found["files"]] == ["a.tar.gz"]
+    assert client.post("browse", 400, path=str(photos / "no"), kind="photos")["error"]
+    assert recall() is None
+    client.post("remember", inputs=[str(photos)], settings=asdict(PLAIN), output="")
+    assert recall()["inputs"] == [str(photos)]

@@ -370,7 +370,8 @@ def measure_cached(
 ) -> Measurement:
     """Measure, or reuse the last result for these inputs if nothing it depends on changed."""
     key = _fingerprint(photos, stabilize)
-    paths = json.dumps([str(p.resolve()) for p in inputs])
+    # With and without stabilizing are kept side by side, so switching does not measure again.
+    paths = json.dumps([str(p.resolve()) for p in inputs] + [""] * (not stabilize))
     name = hashlib.sha256(paths.encode()).hexdigest()[:24] + ".json"
     path = cache_folder() / name
     with suppress(OSError, ValueError, KeyError, TypeError):

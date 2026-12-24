@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import tomllib
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, get_type_hints
 from zoneinfo import ZoneInfo
@@ -142,6 +143,11 @@ def parse_settings(text: str) -> Settings:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise SproutreelError(f"Settings: not valid TOML: {e}") from e
+    return settings_from(data)
+
+
+def settings_from(data: dict[str, Any]) -> Settings:
+    """Settings from plain values, as they are in a settings file."""
     settings = _build(Settings, data, "")
     try:
         _ = settings.zone
@@ -155,3 +161,29 @@ def load_settings(path: Path) -> Settings:
         return parse_settings(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as e:
         raise SproutreelError(f"Cannot read the settings file {path}: {e}") from e
+
+
+def _toml(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):  # JSON's escapes are valid in TOML, which also wants DEL escaped
+        return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+    return repr(value)
+
+
+def settings_text(settings: Settings) -> str:
+    """The settings as a TOML file. Overlay elements list only what differs from the defaults."""
+    lines = ["# Sproutreel settings. `sproutreel settings` explains every line."]
+    data = asdict(settings)
+    overlay = data.pop("overlay")
+    lines += [f"{key} = {_toml(v)}" for key, v in data.items() if not isinstance(v, dict)]
+    for name, table in data.items():
+        if isinstance(table, dict):
+            lines += ["", f"[{name}]", *(f"{key} = {_toml(v)}" for key, v in table.items())]
+    plain = asdict(Widget())
+    for widget in overlay:
+        lines += ["", "[[overlay]]"]
+        lines += [
+            f"{key} = {_toml(v)}" for key, v in widget.items() if key == "type" or v != plain[key]
+        ]
+    return "\n".join(lines) + "\n"

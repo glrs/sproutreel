@@ -32,6 +32,21 @@ sproutreel make CHUNKS -o video.mp4 --from chunk_a.tar.gz --to chunk_f.tar.gz
 sproutreel make chunk_a.tar.gz chunk_c.tar.gz -o video.mp4
 ```
 
+### In the browser
+
+```bash
+sproutreel gui            # then choose the photos there
+sproutreel gui PHOTOS     # or name them here; --from, --to and --settings work as for make
+```
+
+This opens a page in your browser where you see any photo as it will look in the video, adjust the
+picture, drag the overlay into place, play a few seconds, and make the video. Everything runs on
+your computer, and no other computer can open the page. Settings can be saved to a file for
+`sproutreel make`, and loaded from one. Press Ctrl-C in the terminal to quit.
+
+The original photos are only read. If they are on a separate drive, such as a USB stick, the page
+refuses to save anything on that drive.
+
 ### Settings
 
 To change anything, write the example settings to a file, edit it, and use it:
