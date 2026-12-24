@@ -188,8 +188,6 @@ examples/*_preview/
 *.mp4
 *.avi
 *.mov
-background_plate.jpg
-sample_frame.jpg
 
 # Local photos and generated output
 timelapse_raw_pics/
@@ -197,4 +195,3 @@ examples/packing/
 examples/processed_chia/
 examples/output_videos/
 tests/output/
-tlpx/_version.py
