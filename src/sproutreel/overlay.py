@@ -68,13 +68,20 @@ class Overlay:
 
     def draw(self, frame: np.ndarray, photo: Photo) -> None:
         """Draw every element onto a BGR frame, in place."""
+        for widget, placed in zip(self.settings.overlay, self.tiles(photo), strict=True):
+            if placed:
+                self._paste(frame, *placed, widget.opacity)
+
+    def tiles(self, photo: Photo) -> list[tuple[Image.Image, int, int] | None]:
+        """The picture and top left corner of every element. None if there is nothing to draw."""
+        result: list[tuple[Image.Image, int, int] | None] = []
         for widget in self.settings.overlay:
             if widget.type == "gauge":
                 tile = self._gauge(widget, photo)
             else:
                 tile = self._text_tile(widget, self._text(widget, photo), widget.size)
-            if tile is not None:
-                self._paste(frame, tile, widget)
+            result.append(tile and (tile, *self._corner(tile, widget)))
+        return result
 
     def _text(self, widget: Widget, photo: Photo) -> str:
         template = widget.text
@@ -151,19 +158,22 @@ class Overlay:
         tile.putalpha(alpha.resize((w, h), Image.Resampling.BOX))
         return tile
 
-    def _paste(self, frame: np.ndarray, tile: Image.Image, widget: Widget) -> None:
+    def _corner(self, tile: Image.Image, widget: Widget) -> tuple[int, int]:
         x, y = round(widget.x * self.width), round(widget.y * self.height)
         if widget.anchor == "center":
             x, y = x - tile.width // 2, y - tile.height // 2
         else:
             x -= tile.width if widget.anchor.endswith("right") else 0
             y -= tile.height if widget.anchor.startswith("bottom") else 0
+        return x, y
+
+    def _paste(self, frame: np.ndarray, tile: Image.Image, x: int, y: int, opacity: float) -> None:
         x0, y0 = max(x, 0), max(y, 0)
         x1, y1 = min(x + tile.width, self.width), min(y + tile.height, self.height)
         if x0 >= x1 or y0 >= y1:
             return
         pixels = np.asarray(tile)[y0 - y : y1 - y, x0 - x : x1 - x].astype(np.float32)
-        alpha = pixels[:, :, 3:] / 255 * widget.opacity
+        alpha = pixels[:, :, 3:] / 255 * opacity
         area = frame[y0:y1, x0:x1]
         area[:] = np.rint(area * (1 - alpha) + pixels[:, :, 2::-1] * alpha).astype(np.uint8)
 

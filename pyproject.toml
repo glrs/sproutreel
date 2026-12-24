@@ -30,7 +30,7 @@ dev = ["pytest>=8", "ruff>=0.6"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-sproutreel = ["fonts/*", "example.toml"]
+sproutreel = ["fonts/*", "example.toml", "gui/page/*"]
 
 [tool.ruff]
 line-length = 100

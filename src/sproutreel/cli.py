@@ -46,6 +46,15 @@ def _parser() -> argparse.ArgumentParser:
     make.add_argument("--no-cache", action="store_true", help="measure all photos again")
     make.add_argument("--workers", type=int, help="photos to process at once; fewer saves memory")
 
+    gui = commands.add_parser("gui", help="adjust the picture and overlay in your browser")
+    gui.add_argument("photos", type=Path, nargs="*", help="photos or chunks to open, as for make")
+    gui.add_argument("-s", "--settings", type=Path, help="settings file (TOML) to start with")
+    gui.add_argument("--from", dest="start", metavar="START", help="as for make")
+    gui.add_argument("--to", dest="end", metavar="END", help="as for make")
+    gui.add_argument("--port", type=int, default=0, help="port to use; default: any free one")
+    gui.add_argument("--no-browser", action="store_true", help="only print the address")
+    gui.add_argument("--workers", type=int, help="photos to process at once; fewer saves memory")
+
     commands.add_parser("settings", help="print an example settings file with all defaults")
     return parser
 
@@ -110,6 +119,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.workers is not None and args.workers < 1:
         print("Error: --workers must be at least 1", file=sys.stderr)
         return 2
+    if args.command == "gui":
+        from .gui.server import run_gui
+
+        try:
+            span = Range(args.start, args.end)
+            run_gui(
+                args.photos, args.settings, span,
+                port=args.port, show=not args.no_browser, workers=args.workers,
+            )  # fmt: skip
+        except (SproutreelError, OSError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+        return 0
     try:
         settings = load_settings(args.settings) if args.settings else Settings()
         summary = make_video(

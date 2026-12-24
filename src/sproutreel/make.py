@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+import threading
+from collections import OrderedDict
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
@@ -36,31 +38,52 @@ class Summary:
     camera_moves: list[str] = field(default_factory=list)  # first photo after each move
 
 
-def make_video(
-    inputs: Path | Sequence[Path],
-    output: Path,
-    settings: Settings | None = None,
-    *,
-    manifest: Path | None = None,
-    span: Range = Range(),  # noqa: B008 - immutable
-    use_cache: bool = True,
-    workers: int | None = None,
-    progress: Progress = lambda step, done, total: None,
-) -> Summary:
-    settings = settings or Settings()
-    inputs = [inputs] if isinstance(inputs, Path) else list(inputs)
-    workers = workers or min(os.cpu_count() or 1, 8)
+def _no_progress(step: str, done: int, total: int) -> None:
+    pass
+
+
+def default_workers() -> int:
+    return min(os.cpu_count() or 1, 8)
+
+
+def check_output(output: Path) -> None:
     if output.suffix.lower() != ".mp4":
         raise SproutreelError(f"The video's name must end in .mp4, not '{output.name}'")
     if not output.parent.is_dir():
         raise SproutreelError(f"Folder not found: {output.parent}")
+
+
+def list_photos(
+    inputs: Sequence[Path],
+    settings: Settings,
+    *,
+    manifest: Path | None = None,
+    span: Range = Range(),  # noqa: B008 - immutable
+    workers: int | None = None,
+    progress: Progress = _no_progress,
+) -> PhotoList:
+    """The photos to use, at least one."""
+    workers = workers or default_workers()
     listed = load_photos(inputs, manifest, settings.zone, span, workers, progress)
     if not listed.photos:
         where = " in this range" if span.start or span.end else ""
         raise SproutreelError(f"No photos found{where} in {', '.join(map(str, inputs))}")
+    return listed
 
+
+def measure_photos(
+    inputs: Sequence[Path],
+    listed: PhotoList,
+    settings: Settings,
+    *,
+    use_cache: bool = True,
+    workers: int | None = None,
+    progress: Progress = _no_progress,
+) -> Measurement:
+    """Pass 1. At least one photo could be read."""
     # Photos are already processed side by side. More threads inside each step only add load.
     cv2.setNumThreads(1)
+    workers = workers or default_workers()
     stabilize = settings.stabilize.enabled
     if use_cache:
         measured = measure_cached(inputs, listed.photos, stabilize, workers, progress)
@@ -68,54 +91,121 @@ def make_video(
         measured = measure(listed.photos, stabilize, workers, progress)
     if not measured.shots:
         raise SproutreelError(f"None of the {len(listed.photos)} photos can be read")
+    return measured
 
-    dark: list[str] = []
-    if settings.brightness.skip_dark:
-        found = find_dark(measured.shots, settings.brightness.window)
-        dark = [measured.shots[i].key for i in sorted(found)]
-        measured.shots = [s for i, s in enumerate(measured.shots) if i not in found]
 
-    by_key = {photo.key: photo for photo in listed.photos}
-    photos = [by_key[shot.key] for shot in measured.shots]
-    plan = make_plan(measured, settings)
-    overlay = Overlay(settings, plan.width, plan.height, photos[0].time)
+def without_dark(measured: Measurement, settings: Settings) -> tuple[Measurement, list[str]]:
+    """The measurement without almost black photos, and the names of those photos."""
+    if not settings.brightness.skip_dark:
+        return measured, []
+    found = find_dark(measured.shots, settings.brightness.window)
+    shots = [s for i, s in enumerate(measured.shots) if i not in found]
+    return replace(measured, shots=shots), [measured.shots[i].key for i in sorted(found)]
 
-    shadows = settings.shadows
-    darkeners = [
-        Darkener(
-            cloth,
-            plan.view,
-            (plan.width, plan.height),
-            shadows.strength,
-            shadows.contrast,
-            shadows.reflections,
-        )
-        if cloth and shadows.enabled
-        else None
-        for cloth in measured.cloths
-    ]
 
-    def straighten(i: int) -> np.ndarray:
-        return render_photo(photos[i], measured.shots[i], plan, i)
+class Renderer:
+    """Makes the frames of the video. Safe to use from several threads."""
 
-    def finish(item: tuple[int, tuple[list[np.ndarray], int]]) -> np.ndarray:
-        i, (images, middle) = item
-        # Neighbours need the image as it is, so it is copied before anything is drawn on it.
-        image = reduce_noise(images, middle) if len(images) > 1 else images[0]
-        shot = measured.shots[i]
-        if darkener := darkeners[shot.segment]:
-            image = darkener.apply(image, light(shot, plan, i))
-        overlay.draw(image, photos[i])
+    def __init__(
+        self,
+        listed: PhotoList,
+        measured: Measurement,
+        settings: Settings,
+        like: Renderer | None = None,
+    ):
+        """`like` saves work. It must differ only in noise, shadows and overlay."""
+        self.measured, self.dark = without_dark(measured, settings)
+        by_key = {photo.key: photo for photo in listed.photos}
+        self.photos = [by_key[shot.key] for shot in self.measured.shots]
+        self.plan = plan = like.plan if like else make_plan(self.measured, settings)
+        self.overlay = Overlay(settings, plan.width, plan.height, self.photos[0].time)
+        self.reach = settings.noise.photos // 2 if settings.noise.enabled else 0
+        shadows = settings.shadows
+        self.darkeners = [
+            Darkener(
+                cloth,
+                plan.view,
+                (plan.width, plan.height),
+                shadows.strength,
+                shadows.contrast,
+                shadows.reflections,
+            )
+            if cloth and shadows.enabled
+            else None
+            for cloth in measured.cloths
+        ]
+        self._lock = threading.Lock()
+        self._recent: OrderedDict[int, np.ndarray] = OrderedDict()
+        if like:
+            with like._lock:
+                self._recent.update(like._recent)
+
+    def _straighten(self, i: int) -> np.ndarray:
+        return render_photo(self.photos[i], self.measured.shots[i], self.plan, i)
+
+    def _finish(self, i: int, images: list[np.ndarray], middle: int) -> np.ndarray:
+        # Neighbours need the image as it is, so this always returns a new one.
+        image = reduce_noise(images, middle) if len(images) > 1 else images[0].copy()
+        shot = self.measured.shots[i]
+        if darkener := self.darkeners[shot.segment]:
+            image = darkener.apply(image, light(shot, self.plan, i))
         return image
 
-    straight = ordered_map(straighten, range(len(photos)), workers)
-    reach = settings.noise.photos // 2 if settings.noise.enabled else 0
-    frames = ordered_map(finish, enumerate(windows(straight, reach)), workers)
+    def picture(self, i: int, workers: int = 1) -> np.ndarray:
+        """Frame `i` without the overlay. Recently used photos are not read again."""
+        near = range(max(0, i - self.reach), min(len(self.photos), i + self.reach + 1))
 
+        def straight(k: int) -> np.ndarray:
+            with self._lock:
+                if k in self._recent:
+                    self._recent.move_to_end(k)
+                    return self._recent[k]
+            image = self._straighten(k)
+            with self._lock:
+                self._recent[k] = image
+                while len(self._recent) > 2 * self.reach + 2:
+                    self._recent.popitem(last=False)
+            return image
+
+        images = list(ordered_map(straight, near, workers))
+        return self._finish(i, images, i - near.start)
+
+    def frames(self, only: range, workers: int) -> Iterator[np.ndarray]:
+        """Finished frames in order, with every photo read once."""
+        near = range(max(0, only.start - self.reach), min(len(self.photos), only.stop + self.reach))
+
+        def finish(item: tuple[int, tuple[list[np.ndarray], int]]) -> np.ndarray:
+            i, (images, middle) = item
+            image = self._finish(i, images, middle)
+            self.overlay.draw(image, self.photos[i])
+            return image
+
+        groups = enumerate(
+            windows(ordered_map(self._straighten, near, workers), self.reach), near.start
+        )
+        return ordered_map(finish, (g for g in groups if g[0] in only), workers)
+
+
+def render_video(
+    listed: PhotoList,
+    measured: Measurement,
+    output: Path,
+    settings: Settings,
+    *,
+    only: range | None = None,
+    workers: int | None = None,
+    progress: Progress = _no_progress,
+) -> Summary:
+    """Pass 2. `only` renders a part of the frames, exactly as they are in the whole video."""
+    check_output(output)
+    cv2.setNumThreads(1)
+    renderer = Renderer(listed, measured, settings)
+    plan, measured = renderer.plan, renderer.measured
+    only = range(len(renderer.photos)) if only is None else only
     with VideoWriter(output, plan.width, plan.height, settings.video) as video:
-        for i, image in enumerate(frames):
+        for done, image in enumerate(renderer.frames(only, workers or default_workers()), 1):
             video.write(image)
-            progress("Rendering", i + 1, len(photos))
+            progress("Rendering", done, len(only))
 
     shots = measured.shots
     return Summary(
@@ -126,6 +216,29 @@ def make_video(
         measured,
         plan,
         [s.key for s in shots if not s.aligned],
-        dark,
+        renderer.dark,
         [b.key for a, b in zip(shots, shots[1:], strict=False) if a.segment != b.segment],
     )
+
+
+def make_video(
+    inputs: Path | Sequence[Path],
+    output: Path,
+    settings: Settings | None = None,
+    *,
+    manifest: Path | None = None,
+    span: Range = Range(),  # noqa: B008 - immutable
+    use_cache: bool = True,
+    workers: int | None = None,
+    progress: Progress = _no_progress,
+) -> Summary:
+    settings = settings or Settings()
+    inputs = [inputs] if isinstance(inputs, Path) else list(inputs)
+    check_output(output)
+    listed = list_photos(
+        inputs, settings, manifest=manifest, span=span, workers=workers, progress=progress
+    )
+    measured = measure_photos(
+        inputs, listed, settings, use_cache=use_cache, workers=workers, progress=progress
+    )
+    return render_video(listed, measured, output, settings, workers=workers, progress=progress)
