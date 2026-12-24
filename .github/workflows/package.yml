@@ -2,8 +2,8 @@ name: Package
 
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
   pull_request:
     paths: ["packaging/**", "pyproject.toml", ".github/workflows/package.yml"]
 
@@ -59,7 +59,7 @@ jobs:
           path: sproutreel-linux-x86_64.tar.gz
 
   release:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'release'
     needs: [mac, linux]
     runs-on: ubuntu-latest
     permissions:
@@ -68,7 +68,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: files
-      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes files/mac/* files/linux/*
+      - run: gh release upload "$TAG" files/mac/* files/linux/*
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
