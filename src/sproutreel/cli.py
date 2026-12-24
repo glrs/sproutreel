@@ -87,7 +87,7 @@ def _list(title: str, names: list[str]) -> None:
 def _report(summary: Summary, settings: Settings) -> None:
     plan, listed = summary.plan, summary.listed
     print(
-        f"Saved {summary.output}: {summary.frames} frames, "
+        f"Saved {', '.join(map(str, summary.videos))}: {summary.frames} frames, "
         f"{summary.frames / summary.fps:.1f} s, {plan.width}x{plan.height}"
     )
     if listed.chunks:
@@ -108,6 +108,17 @@ def _report(summary: Summary, settings: Settings) -> None:
     _list("Could not be aligned, position estimated", summary.unaligned)
     _list("Moved too far for the crop, edges filled", plan.filled_edges)
     _list("Camera moved before", summary.camera_moves)
+    if summary.rebuilt:
+        print(f"Pictures rebuilt to fill gaps: {summary.rebuilt}")
+    jumps = [g for g in summary.gaps if g.choice.use != "fill"]
+    _list(
+        "Gaps, longest first, by the photo before them",
+        [
+            f"{g.name} (about {g.missing} missing, {g.choice.use})"
+            for g in sorted(jumps, key=lambda g: -g.missing)
+        ],
+    )
+    _list("In the settings, but there is no gap after", summary.unused_choices)
 
 
 def main(argv: list[str] | None = None) -> int:

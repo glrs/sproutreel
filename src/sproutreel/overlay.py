@@ -40,7 +40,7 @@ def _values(photo: Photo, start: datetime, settings: Settings) -> dict[str, obje
 
 
 @lru_cache(maxsize=64)
-def _font(size: int) -> ImageFont.FreeTypeFont:
+def load_font(size: int) -> ImageFont.FreeTypeFont:
     data = resources.files("sproutreel").joinpath("fonts/DejaVuSans.ttf").read_bytes()
     return ImageFont.truetype(BytesIO(data), size)
 
@@ -92,7 +92,7 @@ class Overlay:
     def _text_tile(self, widget: Widget, text: str, size: float) -> Image.Image | None:
         if not text.strip():
             return None
-        font = _font(max(6, round(size * self.height)))
+        font = load_font(max(6, round(size * self.height)))
         box = ImageDraw.Draw(Image.new("L", (1, 1))).multiline_textbbox((0, 0), text, font=font)
         # Full line height, so text does not move up and down as its letters change.
         ascent, descent = font.getmetrics()

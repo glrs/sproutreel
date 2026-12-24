@@ -58,6 +58,33 @@ sproutreel make PHOTOS -o video.mp4 --settings settings.toml
 
 The file explains every setting and has examples for the overlay.
 
+### Missing photos
+
+The summary lists the gaps in the timelapse. By default the video goes on with the next photo.
+The settings, or the Video tab of the GUI, offer more:
+
+- **Rebuild missing pictures** (`fill_up_to`). Each one is made from the photos on both sides, by
+  following how everything moved between them. This runs on your computer and uses no AI model.
+  It suits single missing photos and works up to about 5 in a row; from about 10, leaves can look
+  doubled. Rebuilt pictures show the last known temperature and humidity.
+- **Hide a long gap** with a cut to a close-up, a fade through black, or a dissolve.
+- **End the video at the gap and start another.** The files are named `video-1.mp4`,
+  `video-2.mp4` and so on.
+
+`[gaps]` sets what happens in general, and `[[gap]]` decides for one gap:
+
+```toml
+[gaps]
+fill_up_to = 5
+long = "fade"
+
+[[gap]]
+after = "photo.jpg"    # the last photo before the gap
+use = "closeup"
+x = 0.35
+y = 0.6
+```
+
 ## Photo order, temperature and humidity
 
 Put a manifest next to the photos: `manifest.jsonl`, or any other `.jsonl` files, which are
@@ -81,8 +108,9 @@ the time the camera stored, then by its file date.
    reduce grain, and streamed to ffmpeg. The video is always rendered again, so changed
    settings always count.
 
-A finished video replaces an existing one only if it holds exactly one frame per photo. Photos that are
-damaged or almost black are left out and named in the summary.
+A finished video replaces an existing one only if it holds exactly the frames that were
+planned: one per photo, plus those for gaps. Photos that are damaged or almost black are left out
+and named in the summary.
 
 If memory is short, use `--workers 2` or a smaller `max_side` in the settings.
 

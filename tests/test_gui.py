@@ -12,11 +12,19 @@ import pytest
 from conftest import Plant, decode, numbered_photo, read_number
 
 from sproutreel.errors import SproutreelError
+from sproutreel.gaps import Frame
 from sproutreel.gui import session as session_module
 from sproutreel.gui.server import GuiServer
 from sproutreel.gui.session import Session, recall, schema
 from sproutreel.make import Renderer, list_photos, measure_photos
-from sproutreel.settings import Settings, Widget, parse_settings, settings_from, settings_text
+from sproutreel.settings import (
+    GapChoice,
+    Settings,
+    Widget,
+    parse_settings,
+    settings_from,
+    settings_text,
+)
 
 PLAIN = parse_settings(
     "stabilize.enabled=false\nbrightness.enabled=false\nshadows.enabled=false\n"
@@ -111,6 +119,7 @@ def test_photos_gaps_and_frames(client, photos):
     assert listed["measured"]
     assert listed["names"] == [f"{i}.png" for i in range(12)]
     assert [(g["after"], g["missing"]) for g in listed["gaps"]] == [(7, 60)]
+    assert listed["starts"] == list(range(12)) and listed["videos"] == 1
     ask = {"version": listed["version"], "settings": asdict(PLAIN), "side": 320}
     for i in (0, 5, 11):
         image = cv2.imdecode(np.frombuffer(client.post("frame", index=i, **ask), np.uint8), 1)
@@ -135,7 +144,7 @@ def test_preview_is_what_the_video_shows(client, tmp_path):
     assert np.abs(preview.astype(int) - picture).mean() < 1.5
 
     (box,) = client.post("overlay", width=width, height=height, **ask)
-    changed = np.any(next(renderer.frames(range(7, 8), 1)) != picture, axis=2)
+    changed = np.any(next(renderer.frames([Frame(7)], 1)) != picture, axis=2)
     rows, columns = np.nonzero(changed)
     assert box["x"] * width <= columns.min() and box["y"] * height <= rows.min()
     assert (box["x"] + box["w"]) * width >= columns.max() + 1
@@ -177,8 +186,8 @@ def test_clip_is_the_same_part_of_the_video(tmp_path):
     inputs, settings = [tmp_path / "p"], Settings()
     listed = list_photos(inputs, settings)
     renderer = Renderer(listed, measure_photos(inputs, listed, settings), settings)
-    whole = list(renderer.frames(range(10), 2))
-    part = list(renderer.frames(range(3, 7), 2))
+    whole = list(renderer.frames([Frame(i) for i in range(10)], 2))
+    part = list(renderer.frames([Frame(i) for i in range(3, 7)], 2))
     assert len(whole) == 10
     assert all((a == b).all() for a, b in zip(part, whole[3:7], strict=True))
     for i in (0, 6, 5):  # there is no overlay here
@@ -274,6 +283,8 @@ def test_settings_survive_being_written():
             "timezone": "Europe/Stockholm",
             "video": {"fps": 12.5, "crf": 20, "preset": "slow"},
             "stabilize": {"enabled": False},
+            "gaps": {"fill_up_to": 5, "long": "fade"},
+            "gap": [{"after": "a b.jpg", "use": "closeup", "zoom": 1.5}],
             "overlay": [
                 {"type": "text", "text": 'Quote " slash \\ line\nbreak \x7f °C {temp:.1f}'},
                 {"type": "gauge", "value": "rh", "style": "circular", "opacity": 0.25, "min": -5},
@@ -290,8 +301,9 @@ def test_schema_lists_every_setting():
     defaults = asdict(Settings())
     for name, fields in data["sections"].items():
         assert {f["name"]: f["default"] for f in fields} == defaults.pop(name)
-    assert set(defaults) == {"timezone", "overlay"}  # these have their own controls
+    assert set(defaults) == {"timezone", "gap", "overlay"}  # these have their own controls
     assert {f["name"]: f["default"] for f in data["widget"]} == asdict(Widget())
+    assert {f["name"]: f["default"] for f in data["gap"]} == asdict(GapChoice())
 
 
 def test_browse_and_remember(client, photos):
