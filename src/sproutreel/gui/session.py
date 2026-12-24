@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import statistics
 import sys
 import tempfile
 import threading
@@ -13,7 +12,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from dataclasses import fields, is_dataclass, replace
+from dataclasses import asdict, fields, is_dataclass, replace
 from io import BytesIO
 from pathlib import Path
 from typing import Any, get_type_hints
@@ -23,6 +22,7 @@ import numpy as np
 
 from ..chunks import is_chunk
 from ..errors import SproutreelError
+from ..gaps import find_gaps, plan_frames, video_paths
 from ..make import (
     Renderer,
     Summary,
@@ -36,11 +36,10 @@ from ..make import (
 from ..manifest import IMAGE_SUFFIXES, PhotoList, Range
 from ..measure import Measurement
 from ..overlay import Overlay
-from ..settings import Settings, Widget, settings_from
+from ..settings import GapChoice, Settings, Widget, settings_from
 
 CLIP_SECONDS = 5
 CLIP_SIDE = 1280
-GAP = 3  # a pause this many times longer than usual is shown as a gap
 
 
 class Stopped(Exception):
@@ -185,16 +184,24 @@ class Session:
         listed = self._photos()
         check_output(output)
         self.check_place(output)
-        if output.exists() and not overwrite:
-            raise FileExistsError(f"{output.name} already exists.")
         Overlay(settings, 640, 360, listed.photos[0].time)  # finds mistakes before measuring
+
+        def check_parts() -> None:
+            """A gap can divide the video. Those files have names the person did not type."""
+            gaps = find_gaps(self._shown(settings)[0], settings)
+            paths = video_paths(output, 1 + sum(gap.choice.use == "split" for gap in gaps))
+            if not overwrite and (there := [p.name for p in paths if p.exists()]):
+                raise FileExistsError(f"{', '.join(there)} already exists.")
+
+        check_parts()
 
         def work(job: Job) -> dict[str, Any]:
             measured = self._measure(job, settings)
+            check_parts()
             summary = render_video(
                 listed, measured, output, settings, workers=self.workers, progress=job.progress
             )
-            self.video = output
+            self.video = summary.videos[0]
             return _report(summary)
 
         self._start("render", work)
@@ -212,11 +219,11 @@ class Session:
             count = len(without_dark(measured, settings)[0].shots)
             length = min(count, max(1, round(CLIP_SECONDS * video.fps)))
             start = max(0, min(first, count - length))
-            render_video(
+            summary = render_video(
                 self._photos(), measured, self.clip, small,
                 only=range(start, start + length), workers=self.workers, progress=job.progress,
             )  # fmt: skip
-            return {"first": start, "frames": length}
+            return {"first": start, "frames": summary.frames}
 
         self._start("clip", work)
 
@@ -268,9 +275,12 @@ class Session:
                 if measured
                 else []
             )
-        seconds = [p.time.timestamp() for p in photos]
-        steps = [b - a for a, b in zip(seconds, seconds[1:], strict=False)]
-        usual = statistics.median(steps) if steps else 0
+        gaps = find_gaps(photos, settings)
+        videos = plan_frames(len(photos), gaps, settings.video.fps, settings.gaps.show_time)
+        frames = [f for video in videos for f in video]
+        shown: dict[int, int] = {}
+        for i, f in enumerate(frames):
+            shown.setdefault(f.photo, i)
         return {
             "version": version,
             "measured": measured is not None,
@@ -281,10 +291,14 @@ class Session:
             "temp": [p.temp for p in photos],
             "rh": [p.rh for p in photos],
             "gaps": [
-                {"after": i, "seconds": step, "missing": round(step / usual) - 1}
-                for i, step in enumerate(steps)
-                if usual > 0 and step > GAP * usual
+                {"after": g.after, "seconds": g.seconds, "missing": g.missing,
+                 "name": g.name, "use": g.choice.use}
+                for g in gaps
             ],
+            # The frame of the video where each photo is first seen, counted through all videos.
+            "starts": [shown[i] for i in range(len(photos))],
+            "frames": len(frames),
+            "videos": len(videos),
             "unaligned": [i for i, s in enumerate(measured.shots) if not s.aligned]
             if measured else [],
             "moved": [i for i, (a, b) in enumerate(
@@ -393,16 +407,17 @@ def _notes(
 def _report(summary: Summary) -> dict[str, Any]:
     plan = summary.plan
     return {
-        "path": str(summary.output),
+        "path": "\n".join(map(str, summary.videos)),
         "frames": summary.frames,
         "seconds": summary.frames / summary.fps,
         "width": plan.width,
         "height": plan.height,
-        "bytes": summary.output.stat().st_size,
+        "bytes": sum(p.stat().st_size for p in summary.videos),
         "kept": plan.kept,
         "filledEdges": len(plan.filled_edges),
         "unaligned": len(summary.unaligned),
         "dark": len(summary.dark),
+        "rebuilt": summary.rebuilt,
     }
 
 
@@ -429,6 +444,7 @@ def schema() -> dict[str, Any]:
     sections = [f.name for f in fields(Settings) if is_dataclass(hints[f.name])]
     return {
         "sections": {name: describe(hints[name]) for name in sections},
+        "gap": describe(GapChoice),
         "widget": describe(Widget),
     }
 
@@ -507,7 +523,8 @@ def recall() -> dict[str, Any] | None:
     """The last session, or None if there is none or its settings no longer fit."""
     try:
         data = json.loads(_memory_file().read_text(encoding="utf-8"))
-        settings_from(data["settings"])
+        # Settings that are new since then get their defaults.
+        data["settings"] = asdict(settings_from(data["settings"]))
         return data
     except (OSError, ValueError, KeyError, TypeError, SproutreelError):
         return None

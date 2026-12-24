@@ -15,6 +15,18 @@ import numpy as np
 from .cloth import Darkener
 from .encode import VideoWriter
 from .errors import SproutreelError
+from .gaps import (
+    Frame,
+    Gap,
+    compose,
+    find_gaps,
+    finish,
+    plan_frames,
+    shown_photo,
+    unused_choices,
+    video_paths,
+    with_pictures,
+)
 from .manifest import PhotoList, Range, load_photos
 from .measure import Measurement, measure, measure_cached
 from .noise import reduce_noise, windows
@@ -27,8 +39,8 @@ from .threads import Progress, ordered_map
 
 @dataclass
 class Summary:
-    output: Path
-    frames: int
+    videos: list[Path]  # one, unless a gap divides it
+    frames: int  # in all of them
     fps: float
     listed: PhotoList
     measured: Measurement
@@ -36,6 +48,9 @@ class Summary:
     unaligned: list[str] = field(default_factory=list)
     dark: list[str] = field(default_factory=list)  # almost black and left out
     camera_moves: list[str] = field(default_factory=list)  # first photo after each move
+    gaps: list[Gap] = field(default_factory=list)
+    rebuilt: int = 0  # frames that are no real photo
+    unused_choices: list[str] = field(default_factory=list)  # gaps in the settings, not found
 
 
 def _no_progress(step: str, done: int, total: int) -> None:
@@ -170,20 +185,33 @@ class Renderer:
         images = list(ordered_map(straight, near, workers))
         return self._finish(i, images, i - near.start)
 
-    def frames(self, only: range, workers: int) -> Iterator[np.ndarray]:
-        """Finished frames in order, with every photo read once."""
+    def pictures(self, only: range, workers: int) -> Iterator[np.ndarray]:
+        """What picture() gives for many photos in order, with every photo read once."""
         near = range(max(0, only.start - self.reach), min(len(self.photos), only.stop + self.reach))
 
         def finish(item: tuple[int, tuple[list[np.ndarray], int]]) -> np.ndarray:
             i, (images, middle) = item
-            image = self._finish(i, images, middle)
-            self.overlay.draw(image, self.photos[i])
-            return image
+            return self._finish(i, images, middle)
 
         groups = enumerate(
             windows(ordered_map(self._straighten, near, workers), self.reach), near.start
         )
         return ordered_map(finish, (g for g in groups if g[0] in only), workers)
+
+    def frames(self, planned: Sequence[Frame], workers: int) -> Iterator[np.ndarray]:
+        """Finished frames of the video, in order."""
+        first = min(f.photo if f.before is None else f.before for f in planned)
+        last = max(f.photo + (f.ahead > 0) for f in planned)
+        photos = range(first, last + 1)
+
+        def draw(item: tuple[Frame, list[np.ndarray]]) -> np.ndarray:
+            frame, pictures = item
+            image = compose(frame, pictures)
+            self.overlay.draw(image, shown_photo(frame, self.photos))
+            return finish(image, frame)
+
+        pictures = zip(photos, self.pictures(photos, workers), strict=True)
+        return ordered_map(draw, with_pictures(planned, pictures), workers)
 
 
 def render_video(
@@ -196,21 +224,32 @@ def render_video(
     workers: int | None = None,
     progress: Progress = _no_progress,
 ) -> Summary:
-    """Pass 2. `only` renders a part of the frames, exactly as they are in the whole video."""
+    """Pass 2. `only` renders the frames of some photos, as they are in the whole video.
+
+    Where the settings divide the video at a gap, several numbered videos are made instead.
+    A part chosen with `only` always becomes one video.
+    """
     check_output(output)
     cv2.setNumThreads(1)
     renderer = Renderer(listed, measured, settings)
     plan, measured = renderer.plan, renderer.measured
-    only = range(len(renderer.photos)) if only is None else only
-    with VideoWriter(output, plan.width, plan.height, settings.video) as video:
-        for done, image in enumerate(renderer.frames(only, workers or default_workers()), 1):
-            video.write(image)
-            progress("Rendering", done, len(only))
+    gaps = find_gaps(renderer.photos, settings)
+    videos = plan_frames(len(renderer.photos), gaps, settings.video.fps, settings.gaps.show_time)
+    if only is not None:
+        videos = [[f for frames in videos for f in frames if f.photo in only]]
+    paths = video_paths(output, len(videos))
+    total, done = sum(map(len, videos)), 0
+    for path, frames in zip(paths, videos, strict=True):
+        with VideoWriter(path, plan.width, plan.height, settings.video) as video:
+            for image in renderer.frames(frames, workers or default_workers()):
+                video.write(image)
+                done += 1
+                progress("Rendering", done, total)
 
     shots = measured.shots
     return Summary(
-        output,
-        video.written,
+        paths,
+        done,
         settings.video.fps,
         listed,
         measured,
@@ -218,6 +257,9 @@ def render_video(
         [s.key for s in shots if not s.aligned],
         renderer.dark,
         [b.key for a, b in zip(shots, shots[1:], strict=False) if a.segment != b.segment],
+        gaps,
+        sum(f.ahead > 0 for frames in videos for f in frames),
+        unused_choices(gaps, settings),
     )
 
 

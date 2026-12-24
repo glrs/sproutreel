@@ -93,6 +93,31 @@ class Widget:
     label: str = ""
 
 
+GAP_USES = ("stitch", "closeup", "fade", "dissolve", "split")
+
+
+@dataclass(frozen=True)
+class Gaps:
+    # Rebuild missing pictures where at most this many photos in a row are missing. 0: never.
+    fill_up_to: int = field(default=0, metadata=_range(0, 30))
+    # What to do where at least `long_from` photos are missing, unless [[gap]] says otherwise.
+    long: str = field(default="stitch", metadata=_choice(*GAP_USES))
+    long_from: int = field(default=10, metadata=_range(1, 100000))
+    show_time: bool = True  # say how much time is missing, in a close-up or fade
+
+
+@dataclass(frozen=True)
+class GapChoice:
+    """What to do with one gap."""
+
+    after: str = ""  # file name of the last photo before the gap
+    use: str = field(default="stitch", metadata=_choice(*GAP_USES, "fill"))
+    # Close-ups only: the middle, as a share of the width and height, and the enlargement
+    x: float = field(default=0.5, metadata=_range(0, 1))
+    y: float = field(default=0.5, metadata=_range(0, 1))
+    zoom: float = field(default=2.0, metadata=_range(1, 5))
+
+
 @dataclass(frozen=True)
 class Settings:
     # Used for the overlay's date and time, and for photo times that carry no time zone.
@@ -103,11 +128,16 @@ class Settings:
     brightness: Brightness = field(default_factory=Brightness)
     noise: Noise = field(default_factory=Noise)
     shadows: Shadows = field(default_factory=Shadows)
+    gaps: Gaps = field(default_factory=Gaps)
+    gap: tuple[GapChoice, ...] = ()
     overlay: tuple[Widget, ...] = ()
 
     @property
     def zone(self) -> ZoneInfo | None:
         return ZoneInfo(self.timezone) if self.timezone else None
+
+
+_LISTS = {"gap": GapChoice, "overlay": Widget}  # settings that can be given several times
 
 
 def _build(cls: type, data: Any, where: str) -> Any:
@@ -122,10 +152,12 @@ def _build(cls: type, data: Any, where: str) -> Any:
             raise SproutreelError(
                 f"Settings: unknown setting '{name}'. Known here: {', '.join(known)}"
             )
-        if key == "overlay" and cls is Settings:
+        if cls is Settings and key in _LISTS:
             if not isinstance(value, list):
-                raise SproutreelError("Settings: write overlay elements as [[overlay]]")
-            values[key] = tuple(_build(Widget, v, f"overlay #{i}") for i, v in enumerate(value, 1))
+                raise SproutreelError(f"Settings: write [[{key}]] with two brackets on each side")
+            values[key] = tuple(
+                _build(_LISTS[key], v, f"{key} #{i}") for i, v in enumerate(value, 1)
+            )
         elif is_dataclass(hints[key]):
             values[key] = _build(hints[key], value, name)
         else:
@@ -184,18 +216,21 @@ def _toml(value: Any) -> str:
 
 
 def settings_text(settings: Settings) -> str:
-    """The settings as a TOML file. Overlay elements list only what differs from the defaults."""
+    """The settings as a TOML file. Gaps and overlay elements list only what differs."""
     lines = ["# Sproutreel settings. `sproutreel settings` explains every line."]
     data = asdict(settings)
-    overlay = data.pop("overlay")
+    lists = {name: data.pop(name) for name in _LISTS}
     lines += [f"{key} = {_toml(v)}" for key, v in data.items() if not isinstance(v, dict)]
     for name, table in data.items():
         if isinstance(table, dict):
             lines += ["", f"[{name}]", *(f"{key} = {_toml(v)}" for key, v in table.items())]
-    plain = asdict(Widget())
-    for widget in overlay:
-        lines += ["", "[[overlay]]"]
-        lines += [
-            f"{key} = {_toml(v)}" for key, v in widget.items() if key == "type" or v != plain[key]
-        ]
+    for name, items in lists.items():
+        plain = asdict(_LISTS[name]())
+        for item in items:
+            lines += ["", f"[[{name}]]"]
+            lines += [
+                f"{key} = {_toml(v)}"
+                for key, v in item.items()
+                if key in ("type", "after", "use") or v != plain[key]
+            ]
     return "\n".join(lines) + "\n"

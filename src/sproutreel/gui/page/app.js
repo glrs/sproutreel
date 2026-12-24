@@ -133,17 +133,18 @@ const remember = later(() => {
   api("remember", { ...app.source, output: app.output, settings: app.settings }).catch(() => {});
 }, 600);
 
-/** The settings that decide which photos are in the video. */
+/** The settings that decide which photos are in the video, and when. */
 function choice() {
-  const { stabilize, brightness } = app.settings;
-  return JSON.stringify([stabilize.enabled, brightness.skip_dark, brightness.window]);
+  const { stabilize, brightness, gaps, gap, video } = app.settings;
+  const uses = gap.map((g) => [g.after, g.use]);
+  return JSON.stringify([stabilize.enabled, brightness.skip_dark, brightness.window, gaps, uses, video.fps]);
 }
 
 /** Call after every change of a setting. */
 function changed({ overlayOnly = false } = {}) {
   remember();
   if (!overlayOnly) {
-    if (app.photos?.measured && app.shownFor !== choice()) loadPhotos();
+    if (app.photos && app.shownFor !== choice()) loadPhotos();
     else refreshFrame();
     ensureMeasured();
   }
@@ -342,12 +343,15 @@ function go(index) {
   refreshFrame();
 }
 
+/** When a photo is seen in the video, in seconds. */
+const timeOf = (i) => app.photos.starts[i] / app.settings.video.fps;
+
 function showPosition() {
   const p = app.photos;
   if (!p) return;
   const i = app.index;
   $("position").value = i;
-  if (document.activeElement !== $("at")) $("at").value = clock(i / app.settings.video.fps);
+  if (document.activeElement !== $("at")) $("at").value = clock(timeOf(i));
   const parts = [`Photo ${(i + 1).toLocaleString("en")} of ${p.names.length.toLocaleString("en")}`];
   parts.push(p.times[i].slice(0, 16).replace("T", " "));
   if (p.temp[i] !== null) parts.push(`${p.temp[i].toFixed(1)} °C`);
@@ -424,7 +428,7 @@ const loadPhotos = latest(async () => {
   problem("photos", null);
   showMarks();
   showPosition();
-  showPanel();
+  refreshPanel();
   refreshFrame();
 });
 
@@ -528,6 +532,14 @@ function closePlayer() {
 
 // --- Controls ---
 
+const USES = {
+  stitch: "Go on with the next photo",
+  closeup: "Cut to a close-up",
+  fade: "Fade through black",
+  dissolve: "Dissolve",
+  split: "End this video, start another",
+};
+
 // Words for the settings. A setting that is missing here still gets a control.
 const WORDS = {
   stabilize: { title: "Remove camera shake", about: "Crops a little so that the edges stay hidden." },
@@ -562,6 +574,18 @@ const WORDS = {
     label: "Darken wide reflections up to",
     hint: "In tones above the bare cloth. 0 leaves reflections on the cloth as they are.",
   },
+  gaps: { title: "Missing photos", about: "What the video shows where photos are missing. Every real photo stays in." },
+  "gaps.fill_up_to": {
+    label: "Rebuild missing pictures, up to this many in a row",
+    hint: "Made from the photos on both sides. 0 is off. Up to 5 is hard to notice; from about 10, leaves can look doubled.",
+    soft: [0, 15],
+  },
+  "gaps.long": { label: "At long gaps", options: USES },
+  "gaps.long_from": { label: "A gap is long from this many missing photos", plain: true },
+  "gaps.show_time": { label: "Say how much time is missing", hint: "In close-ups and fades." },
+  "gap.x": { percent: true, label: "Middle, across", step: 0.01 },
+  "gap.y": { percent: true, label: "Middle, down", step: 0.01 },
+  "gap.zoom": { label: "Enlarged", step: 0.1 },
   video: { title: "Video" },
   "video.fps": { label: "Photos per second", soft: [1, 60], step: 1 },
   "video.max_side": {
@@ -887,6 +911,80 @@ function overlayPanel() {
   return parts;
 }
 
+const GAPS_SHOWN = 60;
+const FILL_LIMIT = 30; // rebuilding more than this never looks right
+
+/** The gaps of these photos, the longest first, each with its own choice. */
+function gapList() {
+  const group = h("section", { class: "group", id: "gap-list" }, h("h3", {}, "Each gap"));
+  const gaps = [...(app.photos?.gaps || [])].sort((a, b) => b.missing - a.missing);
+  if (!gaps.length) {
+    group.append(h("p", { class: "about" }, app.photos ? "No photos are missing." : "Open photos to see their gaps."));
+    return group;
+  }
+  const specs = Object.fromEntries(app.start.schema.gap.map((s) => [s.name, s]));
+  const { gap: choices, video } = app.settings;
+  const all = { ...USES, fill: "Rebuild the missing pictures" };
+  for (const gap of gaps.slice(0, GAPS_SHOWN)) {
+    const own = choices.find((c) => c.after === gap.name);
+    const time = clock(timeOf(gap.after));
+    const select = h(
+      "select",
+      {
+        "aria-label": `At the gap at ${time}`,
+        onchange: () => {
+          const kept = choices.filter((c) => c.after !== gap.name);
+          if (select.value) {
+            const plain = Object.fromEntries(app.start.schema.gap.map((s) => [s.name, s.default]));
+            kept.push({ ...plain, ...own, after: gap.name, use: select.value });
+          }
+          app.settings.gap = kept;
+          showPanel();
+          changed();
+        },
+      },
+      h("option", { value: "" }, `As set above: ${all[usualUse(gap)].toLowerCase()}`),
+      Object.entries(all)
+        .filter(([use]) => use !== "fill" || gap.missing <= FILL_LIMIT)
+        .map(([use, words]) => h("option", { value: use }, words)),
+    );
+    select.value = own?.use || "";
+    const row = h(
+      "div", { class: "field" },
+      h("div", { class: "row" },
+        h("button", { type: "button", title: "Show the last photo before the gap", onclick: () => go(gap.after) }, time),
+        h("span", { class: "muted" }, `${duration(gap.seconds)}, about ${plural(gap.missing, "photo")}`),
+        h("span", { class: "space" }),
+        h("button", {
+          type: "button", class: "link", "aria-label": `Play the gap at ${time}`,
+          onclick: () =>
+            api("clip", { index: Math.max(0, gap.after - Math.round(1.5 * video.fps)), settings: app.settings })
+              .then(poll, (e) => problem("job", e.message)),
+        }, "Play")),
+      select,
+    );
+    if (own?.use === "closeup") {
+      row.append(...["x", "y", "zoom"].map((name) =>
+        field(specs[name], `gap.${name}`, own[name], (value) => {
+          own[name] = value;
+          remember();
+        })));
+    }
+    group.append(row);
+  }
+  if (gaps.length > GAPS_SHOWN) {
+    group.append(h("p", { class: "about" }, `And ${gaps.length - GAPS_SHOWN} shorter ones, which follow the settings above.`));
+  }
+  return group;
+}
+
+/** What happens at a gap without a choice of its own. */
+function usualUse(gap) {
+  const { fill_up_to, long, long_from } = app.settings.gaps;
+  if (gap.missing <= fill_up_to) return "fill";
+  return gap.missing >= long_from ? long : "stitch";
+}
+
 function unmeasured() {
   if (!app.declined || !app.photos || app.photos.measured) return [];
   const measure = () => {
@@ -909,9 +1007,16 @@ function showPanel() {
   const top = panel.scrollTop;
   const sections = Object.keys(app.start.schema.sections);
   if (app.tab === "overlay") panel.replaceChildren(...overlayPanel());
-  else if (app.tab === "video") panel.replaceChildren(section("video"));
-  else panel.replaceChildren(...unmeasured(), ...sections.filter((s) => s !== "video").map(section));
+  else if (app.tab === "video") panel.replaceChildren(section("video"), section("gaps"), gapList());
+  else panel.replaceChildren(...unmeasured(), ...sections.filter((s) => !["video", "gaps"].includes(s)).map(section));
   panel.scrollTop = top;
+}
+
+/** After the photos changed. Keeps the control that is being used, such as a slider in motion. */
+function refreshPanel() {
+  const list = $("gap-list");
+  if (!list || !$("panel").contains(document.activeElement)) showPanel();
+  else if (!list.contains(document.activeElement)) list.replaceWith(gapList());
 }
 
 function showTab(tab) {
@@ -1116,7 +1221,7 @@ function makeDialog() {
     name: app.output ? baseName(app.output) : `${source}.mp4`,
     button: "Make video",
     extra: [
-      h("p", { class: "muted" }, `${plural(p.names.length, "photo")} at ${video.fps} per second: ${clock(p.names.length / video.fps)} of video, up to ${video.max_side} pixels on the longest side.`),
+      h("p", { class: "muted" }, `${plural(p.names.length, "photo")} at ${video.fps} per second: ${clock(p.frames / video.fps)} of video${p.videos > 1 ? ` in ${p.videos} files with a number after the name` : ""}, up to ${video.max_side} pixels on the longest side.`),
     ],
     save: async (path, overwrite) => {
       await api("render", { output: path, settings: app.settings, overwrite });
@@ -1136,11 +1241,12 @@ function finished(result) {
   ];
   if (result.kept < 0.9995) lines.push(`Cropped to ${(result.kept * 100).toFixed(1)} % of the photo's width to hide the camera shake.`);
   if (result.unaligned) lines.push(`${plural(result.unaligned, "photo")} could not be aligned, so their position is estimated.`);
+  if (result.rebuilt) lines.push(`${plural(result.rebuilt, "picture")} rebuilt to fill gaps.`);
   if (result.dark) lines.push(`${plural(result.dark, "photo")} almost black, left out.`);
   if (result.filledEdges) lines.push(`${plural(result.filledEdges, "photo")} moved too far for the crop, so the edges were filled.`);
   dialog(
     "The video is ready",
-    [h("p", { class: "muted" }, result.path), ...lines.map((line) => h("p", {}, line))],
+    [...result.path.split("\n").map((path) => h("p", { class: "muted" }, path)), ...lines.map((line) => h("p", {}, line))],
     [
       { label: "Close" },
       { label: app.start.mac ? "Show in Finder" : "Show in folder", run: () => api("reveal").then(() => false) },
@@ -1153,7 +1259,7 @@ function notesDialog() {
   const p = app.photos;
   const jump = (i, label) =>
     h("button", { type: "button", onclick: () => { $("dialog").close(); go(i); } }, label);
-  const at = (i) => clock(i / app.settings.video.fps);
+  const at = (i) => clock(timeOf(i));
   const some = (items, make) => {
     const shown = items.slice(0, 40).map(make);
     if (items.length > 40) shown.push(h("span", { class: "muted" }, ` and ${items.length - 40} more`));
@@ -1161,8 +1267,8 @@ function notesDialog() {
   };
   const parts = [];
   if (p.gaps.length) {
-    parts.push(h("h3", {}, "Gaps between photos"), h("p", {}, "The video jumps here, because photos are missing. Orange marks on the timeline."));
-    parts.push(...some(p.gaps, (g) => jump(g.after, `${at(g.after)}: ${duration(g.seconds)}, about ${plural(g.missing, "photo")}`)));
+    parts.push(h("h3", {}, "Gaps between photos"), h("p", {}, "Photos are missing here. Orange marks on the timeline. The Video tab decides what the video shows instead."));
+    parts.push(...some(p.gaps, (g) => jump(g.after, `${at(g.after)}: ${duration(g.seconds)}, about ${plural(g.missing, "photo")} missing`)));
   }
   if (p.unaligned.length) {
     parts.push(h("h3", {}, "Could not be aligned"), h("p", {}, "Their position is estimated, so the picture may move a little. Grey marks on the timeline."));
@@ -1210,7 +1316,8 @@ function wire() {
   $("player-close").onclick = closePlayer;
   $("at").onchange = () => {
     const s = seconds($("at").value);
-    if (s !== null) go(Math.floor(s * app.settings.video.fps + 1e-6));
+    const frame = Math.floor(s * app.settings.video.fps + 1e-6);
+    if (s !== null && app.photos) go(app.photos.starts.findLastIndex((start) => start <= frame));
     $("at").blur();
     showPosition();
   };
