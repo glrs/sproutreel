@@ -1,0 +1,157 @@
+"""Settings: every value has a default, and a TOML file can change any of them."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field, fields, is_dataclass
+from pathlib import Path
+from typing import Any, get_type_hints
+from zoneinfo import ZoneInfo
+
+from .errors import SproutreelError
+
+
+def _range(low: float, high: float) -> dict[str, Any]:
+    return {"range": (low, high)}
+
+
+def _choice(*values: str) -> dict[str, Any]:
+    return {"choice": values}
+
+
+@dataclass(frozen=True)
+class Video:
+    fps: float = field(default=30.0, metadata=_range(0.1, 240))
+    max_side: int = field(default=3840, metadata=_range(16, 16384))
+    crf: int = field(default=18, metadata=_range(0, 51))
+    preset: str = field(
+        default="medium",
+        metadata=_choice(
+            "ultrafast", "superfast", "veryfast", "faster", "fast",
+            "medium", "slow", "slower", "veryslow",
+        ),
+    )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Stabilize:
+    enabled: bool = True
+    # The crop keeps at least this share of the photo's width. Photos that would need a
+    # tighter crop have their edges filled instead.
+    min_keep: float = field(default=0.85, metadata=_range(0.3, 1))
+
+
+@dataclass(frozen=True)
+class Brightness:
+    enabled: bool = True
+    # Number of neighbouring photos that decide what the brightness should be.
+    window: int = field(default=15, metadata=_range(3, 999))
+
+
+@dataclass(frozen=True)
+class Shadows:
+    enabled: bool = True
+    strength: float = field(default=1.0, metadata=_range(0, 1))
+    # How much brighter than the bare cloth (in tones of 0-255) something must be to stay.
+    contrast: int = field(default=10, metadata=_range(1, 100))
+
+
+@dataclass(frozen=True)
+class Widget:
+    """One overlay element. Positions and sizes are fractions of the video's width or height."""
+
+    type: str = field(default="text", metadata=_choice("text", "day", "gauge"))
+    x: float = field(default=0.03, metadata=_range(0, 1))
+    y: float = field(default=0.03, metadata=_range(0, 1))
+    anchor: str = field(
+        default="top-left",
+        metadata=_choice("top-left", "top-right", "bottom-left", "bottom-right", "center"),
+    )
+    size: float = field(default=0.035, metadata=_range(0.005, 0.5))  # text height
+    color: str = "#FFFFFF"
+    opacity: float = field(default=1.0, metadata=_range(0, 1))
+    text: str = ""  # text: the template; day: defaults to "Day {day}"; gauge: the value
+    # Gauges only
+    value: str = field(default="temp", metadata=_choice("temp", "rh"))
+    style: str = field(default="linear", metadata=_choice("linear", "circular"))
+    min: float = 0.0
+    max: float = 100.0
+    width: float = field(default=0.2, metadata=_range(0.01, 1))
+    height: float = field(default=0.02, metadata=_range(0.005, 1))
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class Settings:
+    # Used for the overlay's date and time, and for photo times that carry no time zone.
+    # Empty means this computer's time zone.
+    timezone: str = ""
+    video: Video = field(default_factory=Video)
+    stabilize: Stabilize = field(default_factory=Stabilize)
+    brightness: Brightness = field(default_factory=Brightness)
+    shadows: Shadows = field(default_factory=Shadows)
+    overlay: tuple[Widget, ...] = ()
+
+    @property
+    def zone(self) -> ZoneInfo | None:
+        return ZoneInfo(self.timezone) if self.timezone else None
+
+
+def _build(cls: type, data: Any, where: str) -> Any:
+    if not isinstance(data, dict):
+        raise SproutreelError(f"Settings: [{where}] must be a table")
+    known = {f.name: f for f in fields(cls)}
+    hints = get_type_hints(cls)
+    values = {}
+    for key, value in data.items():
+        name = f"{where}.{key}" if where else key
+        if key not in known:
+            raise SproutreelError(
+                f"Settings: unknown setting '{name}'. Known here: {', '.join(known)}"
+            )
+        if key == "overlay" and cls is Settings:
+            if not isinstance(value, list):
+                raise SproutreelError("Settings: write overlay elements as [[overlay]]")
+            values[key] = tuple(_build(Widget, v, f"overlay #{i}") for i, v in enumerate(value, 1))
+        elif is_dataclass(hints[key]):
+            values[key] = _build(hints[key], value, name)
+        else:
+            values[key] = _check(value, hints[key], known[key].metadata, name)
+    return cls(**values)
+
+
+def _check(value: Any, kind: type, rules: Any, name: str) -> Any:
+    if kind is float and type(value) is int:
+        value = float(value)
+    if type(value) is not kind:
+        words = {bool: "true or false", int: "a whole number", float: "a number", str: "text"}
+        raise SproutreelError(f"Settings: '{name}' must be {words[kind]}, not {value!r}")
+    if "range" in rules:
+        low, high = rules["range"]
+        if not low <= value <= high:
+            raise SproutreelError(f"Settings: '{name}' must be from {low} to {high}, not {value}")
+    if "choice" in rules and value not in rules["choice"]:
+        raise SproutreelError(
+            f"Settings: '{name}' must be one of {', '.join(rules['choice'])}, not {value!r}"
+        )
+    return value
+
+
+def parse_settings(text: str) -> Settings:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise SproutreelError(f"Settings: not valid TOML: {e}") from e
+    settings = _build(Settings, data, "")
+    try:
+        _ = settings.zone
+    except Exception as e:
+        raise SproutreelError(f"Settings: unknown timezone '{settings.timezone}'") from e
+    return settings
+
+
+def load_settings(path: Path) -> Settings:
+    try:
+        return parse_settings(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as e:
+        raise SproutreelError(f"Cannot read the settings file {path}: {e}") from e

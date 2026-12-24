@@ -1,168 +1,42 @@
 [build-system]
-requires = ["setuptools>=61.0", "setuptools-scm[toml]>=8.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tlpx"
-dynamic = ["version"]
-description = "Plant timelapse image processing with interchangeable background isolation methods"
+name = "sproutreel"
+version = "0.2.0.dev0"
+description = "Turns timelapse photos of plants into a video"
 readme = "README.md"
-license = {text = "MIT"}
-authors = [
-    {name = "Timelapse Xform Team"}
-]
-keywords = ["timelapse", "image-processing", "plant", "background-removal", "stabilization"]
-classifiers = [
-    "Development Status :: 3 - Alpha",
-    "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Topic :: Multimedia :: Video",
-    "Topic :: Scientific/Engineering :: Image Processing",
-]
-requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE", "src/sproutreel/fonts/LICENSE_DEJAVU"]
+requires-python = ">=3.11"
 dependencies = [
-    "opencv-python>=4.8.0",
-    "numpy>=1.24.0",
-    "pillow>=10.0.0",
-    "pyyaml>=6.0",
-    "typer[all]>=0.9.0",
-    "rich>=13.0.0",
-    "pydantic>=2.0.0",
-    "tqdm>=4.65.0",
+  "imageio-ffmpeg>=0.6",
+  "numpy>=1.26",
+  "opencv-python-headless>=4.10",
+  "pillow>=10.1",
 ]
-
-[project.optional-dependencies]
-watch = ["watchdog>=3.0.0"]
-ml = ["rembg>=2.0.0"]
-ui = ["PySide6>=6.5.0"]
-headless = ["opencv-python-headless>=4.8.0"]
 
 [project.scripts]
-tlpx = "tlpx.cli:app"
+sproutreel = "sproutreel.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/glrs/sproutreel"
-Repository = "https://github.com/glrs/sproutreel.git"
-Documentation = "https://github.com/glrs/sproutreel#readme"
-Issues = "https://github.com/glrs/sproutreel/issues"
+Repository = "https://github.com/glrs/sproutreel"
 
-[tool.setuptools]
-packages = { find = {} }
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.setuptools.package-data]
-tlpx = ["py.typed"]
-
-[tool.setuptools_scm]
-write_to = "tlpx/_version.py"
+sproutreel = ["fonts/*", "example.toml"]
 
 [tool.ruff]
-target-version = "py39"
 line-length = 100
-select = [
-    "E",  # pycodestyle errors
-    "W",  # pycodestyle warnings
-    "F",  # pyflakes
-    "I",  # isort
-    "B",  # flake8-bugbear
-    "C4", # flake8-comprehensions
-    "UP", # pyupgrade
-]
-ignore = [
-    "E501",  # line too long, handled by black
-    "B008",  # do not perform function calls in argument defaults
-    "C901",  # too complex
-]
 
-[tool.ruff.per-file-ignores]
-"__init__.py" = ["F401"]
-
-[tool.black]
-line-length = 100
-target-version = ['py39']
-include = '\.pyi?$'
-extend-exclude = '''
-/(
-  # directories
-  \.eggs
-  | \.git
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.venv
-  | _build
-  | buck-out
-  | build
-  | dist
-)/
-'''
-
-[tool.mypy]
-python_version = "3.9"
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-check_untyped_defs = true
-disallow_untyped_decorators = true
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_no_return = true
-warn_unreachable = true
-strict_equality = true
-show_error_codes = true
-
-[[tool.mypy.overrides]]
-module = [
-    "cv2.*",
-    "PIL.*",
-    "yaml.*",
-    "typer.*",
-    "rich.*",
-    "pydantic.*",
-    "tqdm.*",
-]
-ignore_missing_imports = true
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-python_files = ["test_*.py"]
-python_classes = ["Test*"]
-python_functions = ["test_*"]
-addopts = [
-    "--strict-markers",
-    "--strict-config",
-    "--cov=tlpx",
-    "--cov-report=term-missing",
-    "--cov-report=html",
-]
-filterwarnings = [
-    "ignore::DeprecationWarning",
-    "ignore::PendingDeprecationWarning",
-]
-
-[tool.coverage.run]
-source = ["tlpx"]
-omit = [
-    "*/tests/*",
-    "*/test_*",
-    "*/__pycache__/*",
-]
-
-[tool.coverage.report]
-exclude_lines = [
-    "pragma: no cover",
-    "def __repr__",
-    "if self.debug:",
-    "if settings.DEBUG",
-    "raise AssertionError",
-    "raise NotImplementedError",
-    "if 0:",
-    "if __name__ == .__main__.:",
-    "class .*\\bProtocol\\):",
-    "@(abc\\.)?abstractmethod",
-]
