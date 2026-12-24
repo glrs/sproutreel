@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#353535"/><stop offset="1" stop-color="#161616"/></linearGradient>
+    <clipPath id="c"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>
+  <g clip-path="url(#c)">
+    <rect x="100" y="724" width="824" height="200" fill="#0b0b0b"/>
+    <g fill="#ededed">
+      <rect x="164" y="780" width="72" height="72" rx="16"/><rect x="289" y="780" width="72" height="72" rx="16"/>
+      <rect x="413" y="780" width="72" height="72" rx="16"/><rect x="538" y="780" width="72" height="72" rx="16"/>
+      <rect x="663" y="780" width="72" height="72" rx="16"/><rect x="788" y="780" width="72" height="72" rx="16"/>
+    </g>
+  </g>
+  <path d="M512 724C512 620 508 560 512 470" fill="none" stroke="#c3d94e" stroke-width="38"/>
+  <path d="M512 500C500 350 400 262 236 262C240 420 340 510 512 500Z" fill="#c3d94e"/>
+  <path d="M512 560C520 430 610 350 776 344C776 480 680 568 512 560Z" fill="#a4bb36"/>
+</svg>

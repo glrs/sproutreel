@@ -4,12 +4,34 @@ Turns timelapse photos, such as of a growing plant, into a video. It removes cam
 turns a dark background fully black, and can draw the day, time, temperature and
 humidity onto the picture.
 
-Runs on Apple silicon Macs and Linux. It needs Python 3.11 or newer; ffmpeg is included.
+Runs on Apple silicon Macs and Linux. ffmpeg is included.
+
+## Install
+
+The [releases](https://github.com/glrs/sproutreel/releases) have a ready program that needs
+nothing else.
+
+**Mac** (macOS 14 or newer): open `Sproutreel-mac.dmg` and drag Sproutreel to Applications.
+Opening it shows its page in your browser; click its Dock icon to get the page back. The app is
+not registered with Apple, so macOS blocks it the first time. Close that message, go to
+System Settings > Privacy & Security, scroll down and click **Open Anyway**.
+
+To also use the `sproutreel` command in the terminal:
+
+```bash
+sudo mkdir -p /usr/local/bin
+sudo ln -s /Applications/Sproutreel.app/Contents/MacOS/sproutreel /usr/local/bin/sproutreel
+```
+
+**Linux** (Intel or AMD, glibc 2.35 or newer, such as Ubuntu 22.04): unpack
+`sproutreel-linux-x86_64.tar.gz` and run the `sproutreel` file in it. Without a command it opens
+the page in your browser. It takes a few seconds to start, because it first unpacks itself.
+
+**With Python** 3.11 or newer: `pip install git+https://github.com/glrs/sproutreel`
 
 ## Use
 
 ```bash
-pip install git+https://github.com/glrs/sproutreel
 sproutreel make PHOTOS -o video.mp4
 ```
 
@@ -42,7 +64,8 @@ sproutreel gui PHOTOS     # or name them here; --from, --to and --settings work 
 This opens a page in your browser where you see any photo as it will look in the video, adjust the
 picture, drag the overlay into place, play a few seconds, and make the video. Everything runs on
 your computer, and no other computer can open the page. Settings can be saved to a file for
-`sproutreel make`, and loaded from one. Press Ctrl-C in the terminal to quit.
+`sproutreel make`, and loaded from one. The Quit button ends Sproutreel, and so does Ctrl-C in the
+terminal.
 
 The original photos are only read. If they are on a separate drive, such as a USB stick, the page
 refuses to save anything on that drive.
@@ -127,6 +150,17 @@ uv venv && uv pip install -e . --group dev
 .venv/bin/pytest
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
+
+To build the ready program for the system you are on, into `dist/`:
+
+```bash
+uv pip install . --group package
+.venv/bin/pyinstaller --noconfirm packaging/sproutreel.spec
+.venv/bin/python packaging/smoke_test.py dist/sproutreel   # or the program inside the app
+```
+
+GitHub builds and tests both programs when a pull request changes the packaging. Pushing a tag
+such as `v0.2.0` also publishes them as a release.
 
 The code before the rewrite is under the tag `legacy-tlpx`.
 

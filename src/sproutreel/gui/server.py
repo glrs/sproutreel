@@ -8,10 +8,11 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
 import traceback
 import webbrowser
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
@@ -60,6 +61,8 @@ class GuiServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(24)
         self.cookie = f"sproutreel_{self.server_port}"
         self.url = f"http://{HOST}:{self.server_port}/?token={self.token}"
+        # What the page's Quit button does. shutdown() waits for the server loop to end.
+        self.quit: Callable[[], None] = threading.Thread(target=self.shutdown, daemon=True).start
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         # The browser drops requests all the time, for example when a video is scrubbed.
@@ -315,19 +318,20 @@ ACTIONS: dict[str, Callable[[GuiServer, dict], Any]] = {
     "/api/remember": _remember,
     "/api/look": lambda server, data: save_look(str(data["theme"]), int(data["panel"])),
     "/api/reveal": _reveal,
+    "/api/quit": lambda server, data: server.quit(),
 }
 
 
-def run_gui(
+@contextmanager
+def gui_server(
     photos: list[Path],
     settings: Path | None = None,
     span: Range = Range(),  # noqa: B008 - immutable
     *,
     port: int = 0,
-    show: bool = True,
     workers: int | None = None,
-) -> None:
-    """Serve the GUI until the person quits it or presses Ctrl-C."""
+) -> Iterator[GuiServer]:
+    """A server that is ready to run. Afterwards, an unfinished job is stopped and cleaned up."""
     start = {
         "inputs": [str(p.expanduser().absolute()) for p in photos],
         "from": span.start,
@@ -341,11 +345,25 @@ def run_gui(
         except (OSError, OverflowError) as e:
             raise SproutreelError(f"Cannot use port {port}: {e}") from e
         with server:
-            print(f"Sproutreel is open in your browser. If not, go to:\n{server.url}")
-            print("Press Ctrl-C here to quit.", flush=True)
-            if show:
-                webbrowser.open(server.url)
-            with suppress(KeyboardInterrupt):
-                server.serve_forever()
+            yield server
     finally:
         session.close()
+
+
+def run_gui(
+    photos: list[Path],
+    settings: Path | None = None,
+    span: Range = Range(),  # noqa: B008 - immutable
+    *,
+    port: int = 0,
+    show: bool = True,
+    workers: int | None = None,
+) -> None:
+    """Serve the GUI until the person quits it or presses Ctrl-C."""
+    with gui_server(photos, settings, span, port=port, workers=workers) as server:
+        print(f"Sproutreel is open in your browser. If not, go to:\n{server.url}")
+        print("Press Ctrl-C here to quit.", flush=True)
+        if show:
+            webbrowser.open(server.url)
+        with suppress(KeyboardInterrupt):
+            server.serve_forever()
