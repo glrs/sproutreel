@@ -19,6 +19,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install . --group package
+      - run: packaging/build_ffmpeg.sh
+      - run: otool -L build/ffmpeg/ffmpeg
       - run: pyinstaller --noconfirm packaging/sproutreel.spec
       - run: plutil -extract LSMinimumSystemVersion raw dist/Sproutreel.app/Contents/Info.plist
       - run: codesign --verify --deep --strict dist/Sproutreel.app
@@ -50,13 +52,18 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install . --group package
+      - run: sudo apt-get update && sudo apt-get install -y nasm
+      - run: packaging/build_ffmpeg.sh
       - run: pyinstaller --noconfirm packaging/sproutreel.spec
       - run: python packaging/smoke_test.py dist/sproutreel
       - run: tar -C dist -czf sproutreel-linux-x86_64.tar.gz sproutreel licenses
+      - run: tar -C build/ffmpeg/source -czf ffmpeg-source.tar.gz .
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: sproutreel-linux-x86_64.tar.gz
+          path: |
+            sproutreel-linux-x86_64.tar.gz
+            ffmpeg-source.tar.gz
 
   release:
     if: github.event_name == 'release'
@@ -68,7 +75,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: files
-      - run: gh release upload "$TAG" files/mac/* files/linux/*
+      # The text after # is the name that the release page shows.
+      - run: >
+          gh release upload "$TAG"
+          "files/mac/Sproutreel-mac.dmg#Sproutreel for Mac (Apple silicon, macOS 15 or newer)"
+          "files/linux/sproutreel-linux-x86_64.tar.gz#Sproutreel for Linux (Intel or AMD)"
+          "files/linux/ffmpeg-source.tar.gz#For developers: source code of the included ffmpeg"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

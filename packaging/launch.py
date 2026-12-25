@@ -2,9 +2,12 @@
 
 import os
 import sys
+from pathlib import Path
 
 
 def main() -> int:
+    # Our own small ffmpeg, made by build_ffmpeg.sh. imageio-ffmpeg uses what this names.
+    os.environ["IMAGEIO_FFMPEG_EXE"] = str(Path(sys._MEIPASS, "ffmpeg"))
     if sys.platform.startswith("linux"):
         # PyInstaller and OpenCV point this at their own libraries. The browser must not load
         # those. OpenCV does it when it is first imported.

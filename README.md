@@ -157,6 +157,7 @@ To build the ready program for the system you are on, into `dist/`:
 
 ```bash
 uv pip install . --group package
+packaging/build_ffmpeg.sh
 .venv/bin/pyinstaller --noconfirm packaging/sproutreel.spec
 .venv/bin/python packaging/smoke_test.py dist/sproutreel   # or the program inside the app
 ```
@@ -169,5 +170,6 @@ The code before the rewrite is under the tag `legacy-tlpx`.
 ## License
 
 MIT. The bundled font, DejaVu Sans, has [its own license](src/sproutreel/fonts/LICENSE_DEJAVU).
-The ready programs contain ffmpeg, which is under the GPL, and other libraries. Their licenses and
-where to find ffmpeg's source are in the `licenses` folder that comes with each download.
+The ready programs contain ffmpeg with x264, which is under the GPL, and other libraries. Their licenses are
+in the `licenses` folder that comes with each download, and ffmpeg's source is attached to each
+release. With Python, the `imageio-ffmpeg` package supplies another ffmpeg build under the GPL.
