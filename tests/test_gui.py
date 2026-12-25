@@ -115,6 +115,13 @@ def test_only_the_opened_page_gets_in(client):
     assert "HttpOnly; SameSite=Strict" in answer.headers["Set-Cookie"]
 
 
+def test_the_page_finds_its_icon(client):
+    answer, icon = client.ask("GET", "/icon.svg")
+    assert answer.status == 200
+    assert answer.headers["Content-Type"] == "image/svg+xml"
+    assert b"<svg" in icon
+
+
 def test_photos_gaps_and_frames(client, photos):
     listed = opened(client, photos)
     assert listed["measured"]

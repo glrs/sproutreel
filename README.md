@@ -1,3 +1,5 @@
+<img src="packaging/icon.png" alt="" width="128">
+
 # Sproutreel
 
 Turns timelapse photos, such as of a growing plant, into a video. It removes camera shake, flicker and grain,
