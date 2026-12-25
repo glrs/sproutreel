@@ -171,5 +171,5 @@ The code before the rewrite is under the tag `legacy-tlpx`.
 
 MIT. The bundled font, DejaVu Sans, has [its own license](src/sproutreel/fonts/LICENSE_DEJAVU).
 The ready programs contain ffmpeg with x264, which is under the GPL, and other libraries. Their licenses are
-in the `licenses` folder that comes with each download, and ffmpeg's source is attached to each
-release. With Python, the `imageio-ffmpeg` package supplies another ffmpeg build under the GPL.
+in a `licenses` folder: next to the Linux program, and inside the Mac app under
+`Contents/Resources`. ffmpeg's source is attached to each release. With Python, the `imageio-ffmpeg` package supplies another ffmpeg build under the GPL.
