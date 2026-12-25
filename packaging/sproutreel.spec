@@ -12,22 +12,27 @@ from licenses import collect  # noqa: E402
 MAC = sys.platform == "darwin"
 LICENSES = Path(DISTPATH, "licenses")
 collect(LICENSES)
+FFMPEG = Path(SPECPATH).parent / "build/ffmpeg/ffmpeg"  # made by build_ffmpeg.sh
 FOLDER_USE = "Sproutreel reads the photos you choose and saves videos where you tell it to."
 
 parts = Analysis(
     ["launch.py"],
     pathex=[SPECPATH],
+    binaries=[(str(FFMPEG), ".")],
     datas=collect_data_files("sproutreel") + copy_metadata("sproutreel")
     + [(str(LICENSES), "licenses")],
     excludes=["tkinter"] + ([] if MAC else ["mac_app"]),
 )
+# Leave out the large ffmpeg that comes with imageio-ffmpeg.
+for kind in (parts.binaries, parts.datas):
+    kind[:] = [entry for entry in kind if "imageio_ffmpeg/binaries/ffmpeg" not in entry[0]]
 code = PYZ(parts.pure)
 
 
 def oldest_macos() -> str:
     """The libraries differ in the oldest macOS they run on. The newest of these counts."""
-    needed = [(11, 0)]
-    for name in ("imageio-ffmpeg", "numpy", "opencv-python-headless", "pillow"):
+    needed = [(15, 0)]  # what ffmpeg is built for
+    for name in ("numpy", "opencv-python-headless", "pillow"):
         for line in distribution(name).read_text("WHEEL").splitlines():
             if line.startswith("Tag:") and "macosx_" in line:
                 needed.append(tuple(map(int, line.split("macosx_")[1].split("_")[:2])))

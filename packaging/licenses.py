@@ -7,39 +7,34 @@ import sysconfig
 from importlib.metadata import distribution
 from pathlib import Path
 
-import imageio_ffmpeg
-
 HERE = Path(__file__).parent
 MAC = sys.platform == "darwin"
 PACKAGES = ["sproutreel", "imageio-ffmpeg", "numpy", "opencv-python-headless", "pillow"]
 PACKAGES += ["pyinstaller"] + (["pyobjc-framework-Cocoa"] if MAC else [])
-BUILDER = "https://www.osxexperts.net" if MAC else "https://github.com/BtbN/FFmpeg-Builds"
+FFMPEG = HERE.parent / "build/ffmpeg"
 
 NOTICE = """\
 Sproutreel is under the MIT license. The packaged program also contains the parts named by the
 folders here, each under its own license.
 
-ffmpeg
+ffmpeg and x264
+---------------
+Sproutreel starts ffmpeg as a separate program. This ffmpeg was built by packaging/build_ffmpeg.sh
+from unchanged source code, with x264 inside, and is under the GNU General Public License,
+version 2 or later. The text is in ffmpeg/COPYING.GPLv2. You may use, share and change it under
+those terms.
+
+The exact source and the build script are in ffmpeg-source.tar.gz, next to this program at
+https://github.com/glrs/sproutreel/releases/tag/v{version}
+
+{ffmpeg}
+
+OpenCV
 ------
-Sproutreel starts ffmpeg as a separate program. This build of ffmpeg, with x264 and other
-libraries inside, is under the GNU General Public License: its license statement is below, and
-the text is in GPL-3.txt. You may use, share and change it under those terms.
-
-Built by:          {builder}
-Taken from:        https://pypi.org/project/imageio-ffmpeg/{wrapper}/
-Source of ffmpeg:  https://ffmpeg.org/download.html, https://git.ffmpeg.org/ffmpeg.git
-Source of x264:    https://code.videolan.org/videolan/x264
-
-{version}
-
-{license}
+OpenCV brings its own copy of ffmpeg's libraries, under the GNU Lesser General Public License.
+See opencv-python-headless/LICENSE-3RD-PARTY.txt, and https://github.com/opencv/opencv-python for
+how they are built.
 """
-
-
-def _ffmpeg(option: str) -> str:
-    command = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", option]
-    run = subprocess.run(command, capture_output=True, text=True, check=True)
-    return run.stdout.strip() or run.stderr.strip()
 
 
 def collect(target: Path) -> None:
@@ -58,14 +53,10 @@ def collect(target: Path) -> None:
             raise SystemExit(f"No license text found for {name}")
     (target / "python").mkdir()
     shutil.copyfile(Path(sysconfig.get_path("stdlib"), "LICENSE.txt"), target / "python/LICENSE")
-    shutil.copyfile(HERE / "GPL-3.txt", target / "GPL-3.txt")
+    shutil.copytree(FFMPEG / "licenses", target / "ffmpeg")
     if MAC:  # its package leaves the text out
         (target / "pyobjc-core").mkdir()
         shutil.copyfile(HERE / "pyobjc-core-LICENSE.txt", target / "pyobjc-core/LICENSE")
-    text = NOTICE.format(
-        builder=BUILDER,
-        wrapper=distribution("imageio-ffmpeg").version,
-        version=_ffmpeg("-version"),
-        license=_ffmpeg("-L"),
-    )
+    ffmpeg = subprocess.run([FFMPEG / "ffmpeg", "-version"], capture_output=True, text=True)
+    text = NOTICE.format(version=distribution("sproutreel").version, ffmpeg=ffmpeg.stdout.strip())
     (target / "NOTICE.txt").write_text(text, encoding="utf-8")
