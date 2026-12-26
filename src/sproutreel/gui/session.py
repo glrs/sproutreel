@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import sys
 import tempfile
@@ -22,7 +23,7 @@ import numpy as np
 
 from ..chunks import is_chunk
 from ..errors import SproutreelError
-from ..gaps import find_gaps, plan_frames, video_paths
+from ..gaps import find_gaps, find_pace, video_paths
 from ..make import (
     Renderer,
     Summary,
@@ -30,6 +31,7 @@ from ..make import (
     default_workers,
     list_photos,
     measure_photos,
+    plan_all,
     render_video,
     without_dark,
 )
@@ -216,8 +218,12 @@ class Session:
 
         def work(job: Job) -> dict[str, Any]:
             measured = self._measure(job, settings)
-            count = len(without_dark(measured, settings)[0].shots)
-            length = min(count, max(1, round(CLIP_SECONDS * video.fps)))
+            photos = self._shown(settings)[0]
+            count = len(photos)
+            pace = find_pace(count, find_gaps(photos, settings), video)
+            # Enough photos that at least one frame is among them, also at a very high speed.
+            least = math.ceil(pace.step) + 1 if pace.step > 1 else 1
+            length = min(count, max(least, round(CLIP_SECONDS * pace.fps * pace.step)))
             start = max(0, min(first, count - length))
             summary = render_video(
                 self._photos(), measured, self.clip, small,
@@ -282,11 +288,14 @@ class Session:
                 else []
             )
         gaps = find_gaps(photos, settings)
-        videos = plan_frames(len(photos), gaps, settings.video.fps, settings.gaps.show_time)
+        pace = find_pace(len(photos), gaps, settings.video)
+        videos = plan_all(len(photos), gaps, pace, settings)
         frames = [f for video in videos for f in video]
         shown: dict[int, int] = {}
         for i, f in enumerate(frames):
-            shown.setdefault(f.photo, i)
+            # Also the photos that are blended or skipped during this frame
+            for photo in range(len(shown), max(f.photo, f.until) + 1):
+                shown[photo] = i
         return {
             "version": version,
             "measured": measured is not None,
@@ -305,6 +314,8 @@ class Session:
             "starts": [shown[i] for i in range(len(photos))],
             "frames": len(frames),
             "videos": len(videos),
+            "fps": pace.fps,
+            "photosPerFrame": pace.step,
             "unaligned": [i for i, s in enumerate(measured.shots) if not s.aligned]
             if measured else [],
             "moved": [i for i, (a, b) in enumerate(
@@ -415,7 +426,7 @@ def _report(summary: Summary) -> dict[str, Any]:
     return {
         "path": "\n".join(map(str, summary.videos)),
         "frames": summary.frames,
-        "seconds": summary.frames / summary.fps,
+        "seconds": summary.frames / summary.pace.fps,
         "width": plan.width,
         "height": plan.height,
         "bytes": sum(p.stat().st_size for p in summary.videos),

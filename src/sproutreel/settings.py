@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import tomllib
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
 from typing import Any, get_type_hints
 from zoneinfo import ZoneInfo
@@ -20,9 +20,19 @@ def _choice(*values: str) -> dict[str, Any]:
     return {"choice": values}
 
 
+USUAL_PACE = 30  # photos per second at speed 1
+
+
 @dataclass(frozen=True)
 class Video:
+    # How fast the photos go by. At 1, 30 of them take a second.
+    speed: float = field(default=1.0, metadata=_range(0.001, 1000))
+    # Seconds the whole video takes, whatever `speed` says. 0: `speed` decides.
+    length: float = field(default=0.0, metadata=_range(0, 86400))
+    # At most this many frames per second. With fewer photos per second, each is one frame.
     fps: float = field(default=30.0, metadata=_range(0.1, 240))
+    # What to do when more photos than frames go by.
+    extra_photos: str = field(default="blend", metadata=_choice("blend", "skip"))
     max_side: int = field(default=3840, metadata=_range(16, 16384))
     crf: int = field(default=18, metadata=_range(0, 51))
     preset: str = field(
@@ -226,6 +236,11 @@ def parse_settings(text: str) -> Settings:
 def settings_from(data: dict[str, Any]) -> Settings:
     """Settings from plain values, as they are in a settings file."""
     settings = _build(Settings, data, "")
+    given = data.get("video", {})
+    if "fps" in given and "speed" not in given and "length" not in given:
+        # Before there was a speed, every photo was one frame, so fps decided the speed.
+        video = settings.video
+        settings = replace(settings, video=replace(video, speed=video.fps / USUAL_PACE))
     try:
         _ = settings.zone
     except Exception as e:

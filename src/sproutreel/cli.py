@@ -88,8 +88,12 @@ def _report(summary: Summary, settings: Settings) -> None:
     plan, listed = summary.plan, summary.listed
     print(
         f"Saved {', '.join(map(str, summary.videos))}: {summary.frames} frames, "
-        f"{summary.frames / summary.fps:.1f} s, {plan.width}x{plan.height}"
+        f"{summary.frames / summary.pace.fps:.1f} s, {plan.width}x{plan.height}"
     )
+    if summary.pace.step > 1:
+        how = "blended into" if settings.video.extra_photos == "blend" else "for"
+        rest = "" if settings.video.extra_photos == "blend" else ", of which one is shown"
+        print(f"About {summary.pace.step:.3g} photos {how} each frame{rest}")
     if listed.chunks:
         first, last = listed.chunks[0], listed.chunks[-1]
         span = first if first == last else f"{first} to {last}"

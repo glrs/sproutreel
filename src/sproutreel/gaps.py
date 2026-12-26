@@ -2,7 +2,8 @@
 
 Small gaps can be filled with pictures rebuilt from the photos on both sides. For large gaps
 nothing believable can be rebuilt, so they can be hidden by a cut, marked, or used to divide
-the video. Every real photo stays in the video, once and in order.
+the video. Every real photo stays in the video, once and in order, unless the speed calls for
+more photos per second than there are frames. Then neighbouring photos are blended or skipped.
 """
 
 from __future__ import annotations
@@ -16,9 +17,10 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+from .errors import SproutreelError
 from .manifest import Photo
 from .overlay import load_font
-from .settings import GapChoice, Settings
+from .settings import USUAL_PACE, GapChoice, Settings, Video
 
 NEARBY = 10  # pauses on each side that tell how often photos were taken around a gap
 FLOW_SIDE = 1280  # movement is measured on copies this large
@@ -56,6 +58,24 @@ class Frame:
     caption: str = ""
     caption_light: float = 1.0
     large: bool = False  # caption in the middle instead of small in the corner
+    mix: tuple[tuple[int, float], ...] = ()  # photos blended into one, and their shares
+    until: int = -1  # the last photo whose turn passes during this frame, if after `photo`
+
+    @property
+    def needs(self) -> set[int]:
+        """The photos that this frame is made from."""
+        needed = {i for i, _ in self.mix} or {self.photo}
+        if self.ahead:
+            needed.add(self.photo + 1)
+        if self.before is not None:
+            needed.add(self.before)
+        return needed
+
+
+@dataclass(frozen=True)
+class Pace:
+    fps: float  # frames per second of the video
+    step: float  # photos per frame, at least 1
 
 
 def find_gaps(photos: Sequence[Photo], settings: Settings) -> list[Gap]:
@@ -107,7 +127,67 @@ def _ease(t: float) -> float:
     return t * t * (3 - 2 * t)
 
 
-def plan_frames(count: int, gaps: Sequence[Gap], fps: float, captions: bool) -> list[list[Frame]]:
+def find_pace(count: int, gaps: Sequence[Gap], video: Video) -> Pace:
+    """How fast `count` photos go by. Rebuilt pictures take as long as real ones."""
+    rate = USUAL_PACE * video.speed
+    if video.length:
+        pictures = count + sum(gap.missing for gap in gaps if gap.choice.use == "fill")
+        pauses = PAUSE * sum(gap.choice.use == "fade" for gap in gaps)
+        if video.length <= pauses:
+            raise SproutreelError(
+                f"The pauses at the gaps alone take {pauses:.1f} seconds. "
+                "Choose a longer video, or something else than a fade at some gaps."
+            )
+        rate = pictures / (video.length - pauses)
+    if rate <= video.fps * (1 + 1e-6):
+        return Pace(rate, 1.0)  # repeating photos to get more frames would look the same
+    return Pace(video.fps, rate / video.fps)
+
+
+def _gather(section: list[Frame], count: int, blend: bool) -> list[Frame]:
+    """Shows the pictures of a section, one frame each, in only `count` frames.
+
+    Each frame stands for an equally long stretch of the section. A picture belongs to the frame
+    that its middle falls into. Rebuilt pictures are used only where no real photo is.
+    """
+    total = len(section)
+    if count >= total:
+        return section
+    result = []
+    for k in range(count):
+        # Positions are counted in steps of 1/count of a picture, to be exact.
+        start, end = k * total, (k + 1) * total
+        first, last = start // count, (end - 1) // count
+        own = [j for j in range(first, last + 1) if start <= j * count + count / 2 < end]
+        real = [j for j in own if not section[j].ahead]
+        # The one nearest to the middle, or the earlier of two.
+        chosen = min(real or own, key=lambda j: (abs((2 * j + 1) * count - start - end), j))
+        mix = []
+        if blend and real:
+            mix = [
+                (section[j].photo, min(end, (j + 1) * count) - max(start, j * count))
+                for j in range(first, last + 1)
+                if not section[j].ahead
+            ]
+        whole = sum(share for _, share in mix)
+        result.append(
+            replace(
+                section[chosen],
+                mix=tuple((i, share / whole) for i, share in mix) if len(mix) > 1 else (),
+                until=section[own[-1]].photo,
+            )
+        )
+    return result
+
+
+def plan_frames(
+    count: int,
+    gaps: Sequence[Gap],
+    fps: float,
+    captions: bool,
+    step: float = 1.0,
+    blend: bool = True,
+) -> list[list[Frame]]:
     """The frames of the video, or of each video if a gap divides it."""
 
     def length(seconds: float) -> int:
@@ -118,10 +198,15 @@ def plan_frames(count: int, gaps: Sequence[Gap], fps: float, captions: bool) -> 
     section: list[Frame] = []  # since the last cut
     after = {gap.after: gap for gap in gaps}
     opened: Gap | None = None  # the cut that the section starts with
+    passed = 0  # pictures in the sections before
 
     def close(cut: Gap | None) -> None:
         """Add the finished section, which ends at `cut`, to the video."""
-        nonlocal section
+        nonlocal section, passed
+        # Rounding the running total keeps the whole video as long as it should be.
+        frames_before = int(passed / step + 0.5)
+        passed += len(section)
+        section = _gather(section, max(1, int(passed / step + 0.5) - frames_before), blend)
         if opened is not None:
             section = _enter(section, opened, length, captions)
         if cut is not None and cut.choice.use == "fade":
@@ -202,19 +287,38 @@ def with_pictures(
 ) -> Iterator[tuple[Frame, list[np.ndarray]]]:
     """Gives every frame the pictures it needs, holding only those that are still of use."""
     held: dict[int, np.ndarray] = {}
-    for frame in frames:
-        needed = [frame.photo]
-        if frame.ahead:
-            needed.append(frame.photo + 1)
-        if frame.before is not None:
-            needed.append(frame.before)
-        while needed and max(needed) not in held:
+
+    def get(wanted: int) -> np.ndarray:
+        while wanted not in held:
             number, picture = next(pictures)
             held[number] = picture
-        yield frame, [held[i] for i in needed]
-        # The last photo may still be needed for dissolving, if a cut follows.
-        for number in [i for i in held if i < frame.photo and i not in needed]:
+        return held[wanted]
+
+    def forget(before: int, frame: Frame) -> None:
+        for number in [i for i in held if i < before and i != frame.before]:
             del held[number]
+
+    for frame in frames:
+        # From the first to the last, because the pictures come in this order.
+        old = [] if frame.before is None else [get(frame.before)]
+        if frame.mix:
+            # Added up one by one, as many large pictures would not fit into memory.
+            total = None
+            for number, share in frame.mix:
+                total = _add(total, get(number), share)
+                forget(number, frame)
+            yield frame, [cv2.convertScaleAbs(total), *old]
+        else:
+            following = [get(frame.photo + 1)] if frame.ahead else []
+            yield frame, [get(frame.photo), *following, *old]
+            # The last photo may still be needed for dissolving, if a cut follows.
+            forget(frame.photo, frame)
+
+
+def _add(total: np.ndarray | None, picture: np.ndarray, share: float) -> np.ndarray:
+    if total is None:
+        return cv2.multiply(picture, (share,) * 4, dtype=cv2.CV_32F)
+    return cv2.addWeighted(total, 1, picture, share, 0, dst=total, dtype=cv2.CV_32F)
 
 
 def compose(frame: Frame, pictures: list[np.ndarray]) -> np.ndarray:

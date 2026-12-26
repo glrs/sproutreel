@@ -85,6 +85,27 @@ sproutreel make PHOTOS -o video.mp4 --settings settings.toml
 
 The file explains every setting and has examples for the overlay.
 
+### Speed
+
+At speed 1, 30 photos go by in a second and each is one frame of the video. `speed = 2` is twice as
+fast. Or give the seconds that the whole video should take, and the speed follows from it:
+
+```toml
+[video]
+speed = 2
+# length = 40           # instead of speed; includes the pauses of fades at gaps
+fps = 30                # the most frames per second
+extra_photos = "blend"  # or "skip"
+```
+
+`fps` does not change the speed. It decides how smooth a fast video is: at speed 2, 60 frames per
+second still show every photo, while 30 have room for only half of them. Then neighbouring photos
+are blended, which looks smooth but makes fast movement softer, or some are skipped, which stays
+sharp but is choppier. With fewer than `fps` photos per second, the video gets one frame per photo.
+
+A settings file with `fps` but neither `speed` nor `length` works as it did before there was a
+speed: every photo is one frame, so `fps` decides the speed.
+
 ### Missing photos
 
 The summary lists the gaps in the timelapse. By default the video goes on with the next photo.
@@ -142,7 +163,7 @@ and stay as they are. Everything else works the same with any background.
    settings always count.
 
 A finished video replaces an existing one only if it holds exactly the frames that were
-planned: one per photo, plus those for gaps. Photos that are damaged or almost black are left out
+planned: one per photo, unless the speed needs fewer, plus those for gaps. Photos that are damaged or almost black are left out
 and named in the summary.
 
 If memory is short, use `--workers 2` or a smaller `max_side` in the settings.
