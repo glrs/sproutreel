@@ -314,6 +314,7 @@ ACTIONS: dict[str, Callable[[GuiServer, dict], Any]] = {
     "/api/open": _open,
     "/api/measure": lambda s, data: s.session.measure(settings_from(data["settings"])),
     "/api/photos": lambda s, data: s.session.photos(settings_from(data["settings"])),
+    "/api/size": lambda s, data: s.session.size(settings_from(data["settings"])),
     "/api/frame": _frame,
     "/api/overlay": _overlay,
     "/api/clip": lambda s, d: s.session.make_clip(int(d["index"]), settings_from(d["settings"])),

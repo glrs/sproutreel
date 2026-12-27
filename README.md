@@ -106,6 +106,12 @@ sharp but is choppier. With fewer than `fps` photos per second, the video gets o
 A settings file with `fps` but neither `speed` nor `length` works as it did before there was a
 speed: every photo is one frame, so `fps` decides the speed.
 
+### Resolution
+
+`max_side` is the longest side of the video in pixels: 3840 for 4K, 2560 for 1440p, 1920 for 1080p
+and 1280 for 720p. The other side follows from the shape of the photos, so photos with the shape
+3:2 give 1920 × 1280 rather than 1920 × 1080. Photos are never enlarged.
+
 ### Missing photos
 
 The summary lists the gaps in the timelapse. By default the video goes on with the next photo.

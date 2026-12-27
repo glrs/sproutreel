@@ -220,6 +220,22 @@ def test_clip_is_the_same_part_of_the_video(tmp_path):
         assert (renderer.picture(i, 2) == whole[i]).all()
 
 
+def test_size_is_what_the_video_gets(client, tmp_path):
+    Plant().shoot(tmp_path / "plant", 6)
+    settings = Settings()
+    assert client.post("size", 400, settings=asdict(settings))["error"]  # nothing is open
+    version = opened(client, tmp_path / "plant", settings)["version"]
+    sizes = set()
+    for side in (3840, 641, 640):
+        small = replace(settings, video=replace(settings.video, max_side=side))
+        width, height = client.post("size", settings=asdict(small))
+        data = client.post("frame", version=version, index=0, side=side, settings=asdict(small))
+        frame = cv2.imdecode(np.frombuffer(data, np.uint8), 1)
+        assert (height, width) == frame.shape[:2]
+        sizes.add(width)
+    assert len(sizes) == 2 and max(sizes) <= 1200 and min(sizes) == 640
+
+
 def test_dark_photo_is_not_in_the_preview(client, tmp_path):
     Plant().shoot(tmp_path / "p", 12, gain=lambda i: 0.003 if i == 6 else 1.0)
     settings = Settings()

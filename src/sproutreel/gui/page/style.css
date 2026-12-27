@@ -122,10 +122,10 @@ aside { width: var(--panel-width); flex: none; display: flex; flex-direction: co
 .part { margin-top: 16px; padding-left: 12px; border-left: 2px solid var(--line); }
 .part h4 { margin: 0; font-size: 14px; font-weight: 600; }
 .colors { display: flex; flex-wrap: wrap; gap: 0 20px; }
-.tip { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: none; position: relative; }
-.tip::before { content: "i"; display: grid; place-items: center; width: 15px; height: 15px; border: 1.25px solid var(--muted); border-radius: 50%; color: var(--muted); font: 600 10px/1 system-ui, sans-serif; }
+.tip { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); position: relative; }
+.tip svg { display: block; }
 .tip::after { content: ""; position: absolute; inset: -5px; }
-.tip:hover::before, .tip:focus-visible::before { border-color: var(--text); color: var(--text); }
+.tip:hover, .tip:focus-visible { color: var(--text); }
 #tip { position: fixed; z-index: 5; width: max-content; max-width: 270px; padding: 8px 11px; border-radius: var(--round); background: var(--text); color: var(--ground); font-size: 13px; line-height: 1.4; box-shadow: 0 4px 16px rgb(0 0 0 / .35); pointer-events: none; }
 #edge { position: relative; z-index: 2; flex: none; width: 1px; background: var(--line); cursor: col-resize; touch-action: none; }
 #edge::after { content: ""; position: absolute; inset: 0 -5px; }

@@ -106,6 +106,8 @@ const app = {
   before: false,
   fullSize: false,
   frame: { width: 0, height: 0 },
+  size: null, // width and height of the video, once the photos are measured
+  sizeFor: "", // what app.size depends on
   job: null,
   jobsEnded: null,
   version: 0,
@@ -148,6 +150,7 @@ function changed({ overlayOnly = false } = {}) {
     else refreshFrame();
     ensureMeasured();
   }
+  refreshSize();
   refreshOverlay();
   showPosition();
 }
@@ -183,6 +186,23 @@ const refreshFrame = latest(async () => {
   } finally {
     clearTimeout(slow);
     $("canvas").classList.remove("waiting");
+  }
+});
+
+/** Asks how large the video will be, which depends on the photos and the crop. */
+const refreshSize = latest(async () => {
+  if (!app.photos) return;
+  const { version, measured } = app.photos;
+  const { stabilize, video } = app.settings;
+  const wanted = JSON.stringify([version, measured, choice(), stabilize.min_keep, video.max_side]);
+  if (app.sizeFor === wanted) return;
+  try {
+    app.size = await api("size", { settings: app.settings });
+    app.sizeFor = wanted;
+    if ($("size")) $("size").textContent = sizeText();
+    problem("size", null);
+  } catch (e) {
+    problem("size", e.message);
   }
 });
 
@@ -391,6 +411,8 @@ async function openPhotos(source) {
   app.declined = false;
   app.source = source;
   app.photos = null;
+  app.size = null;
+  app.sizeFor = "";
   app.index = 0;
   $("source").textContent = "Opening…";
   $("empty").hidden = true;
@@ -433,6 +455,7 @@ const loadPhotos = latest(async () => {
   showPosition();
   refreshPanel();
   refreshFrame();
+  refreshSize();
 });
 
 /** Turning stabilizing on or off needs its own measurement. */
@@ -606,8 +629,8 @@ const WORDS = {
   },
   "video.max_side": {
     label: "Longest side in pixels",
-    hint: "3840 is 4K. Photos are never enlarged.",
-    plain: true,
+    soft: [640, 3840],
+    step: 10,
   },
   "video.crf": {
     label: "Compression",
@@ -679,6 +702,7 @@ function tip(text, around, about) {
       onblur: hideTip,
       onclick: () => showTip(icon, text),
     },
+    $("info").content.cloneNode(true),
     h("span", { id, hidden: true }, text),
   );
   for (const area of [around, icon]) {
@@ -847,9 +871,9 @@ function section(name) {
   if (name === "shadows" && app.photos?.cloth === false) {
     group.append(h("p", { class: "about" }, "No dark background was found in these photos, so this changes nothing."));
   }
-  if (name === "video") group.append(...speedFields(specs));
+  if (name === "video") group.append(...speedFields(specs), ...resolutionFields(specs));
   for (const spec of specs) {
-    if (!["enabled", "speed", "length"].includes(spec.name)) {
+    if (!["enabled", "speed", "length", "max_side"].includes(spec.name)) {
       group.append(field(spec, `${name}.${spec.name}`, values[spec.name], change(spec.name)));
     }
   }
@@ -909,6 +933,51 @@ function speedFields(specs) {
     own,
     h("p", { class: "about", id: "pace", role: "status" }, paceText()),
   ];
+}
+
+const RESOLUTIONS = { 3840: "4K", 2560: "2K / 1440p", 1920: "Full HD / 1080p", 1280: "HD / 720p" };
+
+/** The longest side of the video, from a list of usual sizes or typed. */
+function resolutionFields(specs) {
+  const { video } = app.settings;
+  const spec = specs.find((s) => s.name === "max_side");
+  const label = h("label", { for: "resolution" }, "Resolution");
+  const about = tip("The number is the longest side of the video. The other side follows from the shape of the photos, so nothing is stretched or cut off. Photos are never enlarged.", label, "Resolution");
+  const own = h("div", {});
+  const select = h(
+    "select",
+    { id: "resolution", "aria-describedby": about.id },
+    Object.entries(RESOLUTIONS).reverse().map(([side, name]) => h("option", { value: side }, `${name} (${side} pixels)`)),
+    h("option", { value: "other" }, "Another size"),
+  );
+  const showOwn = () => {
+    const change = (side) => {
+      video.max_side = side;
+      changed();
+    };
+    own.replaceChildren(...(select.value === "other" ? [field(spec, "video.max_side", video.max_side, change)] : []));
+  };
+  select.value = video.max_side in RESOLUTIONS ? video.max_side : "other";
+  select.onchange = () => {
+    if (Number(select.value)) video.max_side = Number(select.value);
+    showOwn();
+    changed();
+  };
+  showOwn();
+  return [
+    h("div", { class: "field" }, h("div", { class: "name" }, label, about.icon), select),
+    own,
+    h("p", { class: "about", id: "size", role: "status" }, sizeText()),
+  ];
+}
+
+/** The size that the video gets. */
+function sizeText() {
+  if (!app.size) return "";
+  const [width, height] = app.size;
+  // The sides are rounded down to even numbers.
+  const all = Math.max(width, height) < app.settings.video.max_side - 1;
+  return `The video will be ${width} × ${height} pixels${all ? ", the full size of the photos after any cropping" : ""}.`;
 }
 
 /** How long the video gets, and what happens to the photos. */
@@ -1547,7 +1616,7 @@ function makeDialog() {
     name: app.output ? baseName(app.output) : `${source}.mp4`,
     button: "Make video",
     extra: [
-      h("p", { class: "muted" }, `${paceText()} ${p.videos > 1 ? `The video is divided into ${p.videos} files with a number after the name. ` : ""}Up to ${video.max_side} pixels on the longest side.`),
+      h("p", { class: "muted" }, `${paceText()} ${p.videos > 1 ? `The video is divided into ${p.videos} files with a number after the name. ` : ""}${sizeText() || `Up to ${video.max_side} pixels on the longest side.`}`),
     ],
     save: async (path, overwrite) => {
       await api("render", { output: path, settings: app.settings, overwrite });

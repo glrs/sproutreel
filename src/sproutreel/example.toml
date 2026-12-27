@@ -9,7 +9,7 @@ speed = 1.0          # 1 shows 30 photos per second, 2 is twice as fast, and so 
 length = 0           # or: seconds the whole video takes, whatever speed says; 0: off
 fps = 30.0           # frames per second, at most; more is smoother at speeds above 1
 extra_photos = "blend"  # if more photos than frames go by: "blend" them, or "skip" some
-max_side = 3840      # longest side in pixels; photos are never enlarged
+max_side = 3840      # longest side in pixels: 3840 is 4K, 1920 is 1080p; photos are never enlarged
 crf = 18             # quality: lower is better and larger, 18 looks like the original
 preset = "medium"    # slower presets make smaller files
 

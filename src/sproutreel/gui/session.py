@@ -38,6 +38,7 @@ from ..make import (
 from ..manifest import IMAGE_SUFFIXES, PhotoList, Range
 from ..measure import Measurement
 from ..overlay import Overlay, readings
+from ..plan import video_size
 from ..settings import GapChoice, Settings, Widget, settings_from
 
 CLIP_SECONDS = 5
@@ -324,6 +325,12 @@ class Session:
             "cloth": any(measured.cloths) if measured else None,
             "notes": _notes(listed, measured, dark),
         }  # fmt: skip
+
+    def size(self, settings: Settings) -> tuple[int, int] | None:
+        """Width and height of the video, known after measuring."""
+        with self._lock:
+            measured = self._shown(settings)[1]
+        return video_size(measured, settings) if measured else None
 
     def frame(self, version: int, index: int, settings: Settings, side: int, plain: bool) -> bytes:
         """One frame as a JPEG, without the overlay. `plain` leaves the look of the photo."""

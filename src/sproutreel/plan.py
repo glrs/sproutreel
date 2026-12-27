@@ -32,9 +32,7 @@ def make_plan(measured: Measurement, settings: Settings) -> Plan:
     kept, center, filled = _crop(shots, settings.stabilize.min_keep)
 
     small_w, small_h = first.small
-    full_w, full_h = (side * kept for side in first.size)
-    scale = min(1, settings.video.max_side / max(full_w, full_h))
-    width, height = _even(full_w * scale), _even(full_h * scale)
+    width, height = _size(first, kept, settings.video.max_side)
 
     # Video pixel -> reference copy. Pixel centres sit at half positions, hence the 0.5s.
     sx, sy = small_w * kept / width, small_h * kept / height
@@ -55,6 +53,18 @@ def make_plan(measured: Measurement, settings: Settings) -> Plan:
         [shots[i].key for i in sorted(filled)],
         kept,
     )
+
+
+def video_size(measured: Measurement, settings: Settings) -> tuple[int, int]:
+    """Width and height that the video gets, without planning the rest."""
+    kept, _, _ = _crop(measured.shots, settings.stabilize.min_keep)
+    return _size(measured.shots[0], kept, settings.video.max_side)
+
+
+def _size(first: Shot, kept: float, max_side: int) -> tuple[int, int]:
+    full_w, full_h = (side * kept for side in first.size)
+    scale = min(1, max_side / max(full_w, full_h))
+    return _even(full_w * scale), _even(full_h * scale)
 
 
 def _even(length: float) -> int:
