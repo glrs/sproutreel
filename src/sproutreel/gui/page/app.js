@@ -106,6 +106,8 @@ const app = {
   before: false,
   fullSize: false,
   frame: { width: 0, height: 0 },
+  size: null, // width and height of the video, once the photos are measured
+  sizeFor: "", // what app.size depends on
   job: null,
   jobsEnded: null,
   version: 0,
@@ -137,7 +139,7 @@ const remember = later(() => {
 function choice() {
   const { stabilize, brightness, gaps, gap, video } = app.settings;
   const uses = gap.map((g) => [g.after, g.use]);
-  return JSON.stringify([stabilize.enabled, brightness.skip_dark, brightness.window, gaps, uses, video.fps]);
+  return JSON.stringify([stabilize.enabled, brightness.skip_dark, brightness.window, gaps, uses, video.speed, video.length, video.fps, video.extra_photos]);
 }
 
 /** Call after every change of a setting. */
@@ -148,6 +150,7 @@ function changed({ overlayOnly = false } = {}) {
     else refreshFrame();
     ensureMeasured();
   }
+  refreshSize();
   refreshOverlay();
   showPosition();
 }
@@ -183,6 +186,23 @@ const refreshFrame = latest(async () => {
   } finally {
     clearTimeout(slow);
     $("canvas").classList.remove("waiting");
+  }
+});
+
+/** Asks how large the video will be, which depends on the photos and the crop. */
+const refreshSize = latest(async () => {
+  if (!app.photos) return;
+  const { version, measured } = app.photos;
+  const { stabilize, video } = app.settings;
+  const wanted = JSON.stringify([version, measured, choice(), stabilize.min_keep, video.max_side]);
+  if (app.sizeFor === wanted) return;
+  try {
+    app.size = await api("size", { settings: app.settings });
+    app.sizeFor = wanted;
+    if ($("size")) $("size").textContent = sizeText();
+    problem("size", null);
+  } catch (e) {
+    problem("size", e.message);
   }
 });
 
@@ -344,7 +364,7 @@ function go(index) {
 }
 
 /** When a photo is seen in the video, in seconds. */
-const timeOf = (i) => app.photos.starts[i] / app.settings.video.fps;
+const timeOf = (i) => app.photos.starts[i] / app.photos.fps;
 
 function showPosition() {
   const p = app.photos;
@@ -391,6 +411,8 @@ async function openPhotos(source) {
   app.declined = false;
   app.source = source;
   app.photos = null;
+  app.size = null;
+  app.sizeFor = "";
   app.index = 0;
   $("source").textContent = "Opening…";
   $("empty").hidden = true;
@@ -433,6 +455,7 @@ const loadPhotos = latest(async () => {
   showPosition();
   refreshPanel();
   refreshFrame();
+  refreshSize();
 });
 
 /** Turning stabilizing on or off needs its own measurement. */
@@ -593,11 +616,21 @@ const WORDS = {
   "gap.y": { percent: true, label: "Middle, down", step: 0.01 },
   "gap.zoom": { label: "Enlarged", step: 0.1 },
   video: { title: "Video" },
-  "video.fps": { label: "Photos per second", soft: [1, 60], step: 1 },
+  "video.fps": {
+    label: "Frames per second, at most",
+    hint: "Changes how smooth the video is, not how fast. Above 30 makes a difference only at speeds above 1x, because a video gets no more frames than it has photos.",
+    soft: [1, 60],
+    step: 1,
+  },
+  "video.extra_photos": {
+    label: "With more photos than frames",
+    options: { blend: "Blend neighbouring photos", skip: "Skip some photos" },
+    hint: "Blending keeps every photo and looks smoother, but what moves fast gets softer. Skipping keeps each picture sharp, but movement is choppier.",
+  },
   "video.max_side": {
     label: "Longest side in pixels",
-    hint: "3840 is 4K. Photos are never enlarged.",
-    plain: true,
+    soft: [640, 3840],
+    step: 10,
   },
   "video.crf": {
     label: "Compression",
@@ -669,6 +702,7 @@ function tip(text, around, about) {
       onblur: hideTip,
       onclick: () => showTip(icon, text),
     },
+    $("info").content.cloneNode(true),
     h("span", { id, hidden: true }, text),
   );
   for (const area of [around, icon]) {
@@ -837,12 +871,126 @@ function section(name) {
   if (name === "shadows" && app.photos?.cloth === false) {
     group.append(h("p", { class: "about" }, "No dark background was found in these photos, so this changes nothing."));
   }
+  if (name === "video") group.append(...speedFields(specs), ...resolutionFields(specs));
   for (const spec of specs) {
-    if (spec.name !== "enabled") {
+    if (!["enabled", "speed", "length", "max_side"].includes(spec.name)) {
       group.append(field(spec, `${name}.${spec.name}`, values[spec.name], change(spec.name)));
     }
   }
   return group;
+}
+
+const SPEEDS = [0.5, 1, 2, 3, 4, 5, 10];
+
+/** The speed, from a list or typed, or the length of the video instead. */
+function speedFields(specs) {
+  const { video } = app.settings;
+  const [speed, length] = ["speed", "length"].map((name) => specs.find((s) => s.name === name));
+  const label = h("label", { for: "speed" }, "Speed");
+  const about = tip("At 1x, 30 photos go by in a second. Or choose how long the whole video should be.", label, "Speed");
+  const own = h("div", {});
+  const select = h(
+    "select",
+    { id: "speed", "aria-describedby": about.id },
+    SPEEDS.map((x) => h("option", { value: x }, `${x}x`)),
+    h("option", { value: "other" }, "Another speed"),
+    h("option", { value: "length" }, "Set the length of the video"),
+  );
+  const showOwn = () => {
+    const typed = (spec, words, low) => {
+      const id = `${select.id}-${spec.name}`;
+      const input = h("input", {
+        type: "number", id, value: round(video[spec.name], 3), step: "any", min: low, max: spec.range[1],
+        oninput: () => {
+          const x = Number(input.value);
+          if (input.value.trim() === "" || !(x >= low && x <= spec.range[1])) return;
+          video[spec.name] = x;
+          changed();
+        },
+        onchange: () => {
+          input.value = round(video[spec.name], 3); // drops what is not allowed
+        },
+      });
+      return h("div", { class: "field" }, h("div", { class: "name" }, h("label", { for: id }, words)), input);
+    };
+    own.replaceChildren(
+      ...(select.value === "other" ? [typed(speed, "Times as fast as 1x", speed.range[0])] : []),
+      ...(select.value === "length" ? [typed(length, "Length in seconds", 0.1)] : []),
+    );
+  };
+  select.value = video.length ? "length" : SPEEDS.includes(video.speed) ? video.speed : "other";
+  select.onchange = () => {
+    const p = app.photos;
+    if (select.value === "length") video.length = p ? Math.max(1, Math.round(p.frames / p.fps)) : 60;
+    else video.length = 0;
+    if (Number(select.value)) video.speed = Number(select.value);
+    showOwn();
+    changed();
+  };
+  showOwn();
+  return [
+    h("div", { class: "field" }, h("div", { class: "name" }, label, about.icon), select),
+    own,
+    h("p", { class: "about", id: "pace", role: "status" }, paceText()),
+  ];
+}
+
+const RESOLUTIONS = { 3840: "4K", 2560: "2K / 1440p", 1920: "Full HD / 1080p", 1280: "HD / 720p" };
+
+/** The longest side of the video, from a list of usual sizes or typed. */
+function resolutionFields(specs) {
+  const { video } = app.settings;
+  const spec = specs.find((s) => s.name === "max_side");
+  const label = h("label", { for: "resolution" }, "Resolution");
+  const about = tip("The number is the longest side of the video. The other side follows from the shape of the photos, so nothing is stretched or cut off. Photos are never enlarged.", label, "Resolution");
+  const own = h("div", {});
+  const select = h(
+    "select",
+    { id: "resolution", "aria-describedby": about.id },
+    Object.entries(RESOLUTIONS).reverse().map(([side, name]) => h("option", { value: side }, `${name} (${side} pixels)`)),
+    h("option", { value: "other" }, "Another size"),
+  );
+  const showOwn = () => {
+    const change = (side) => {
+      video.max_side = side;
+      changed();
+    };
+    own.replaceChildren(...(select.value === "other" ? [field(spec, "video.max_side", video.max_side, change)] : []));
+  };
+  select.value = video.max_side in RESOLUTIONS ? video.max_side : "other";
+  select.onchange = () => {
+    if (Number(select.value)) video.max_side = Number(select.value);
+    showOwn();
+    changed();
+  };
+  showOwn();
+  return [
+    h("div", { class: "field" }, h("div", { class: "name" }, label, about.icon), select),
+    own,
+    h("p", { class: "about", id: "size", role: "status" }, sizeText()),
+  ];
+}
+
+/** The size that the video gets. */
+function sizeText() {
+  if (!app.size) return "";
+  const [width, height] = app.size;
+  // The sides are rounded down to even numbers.
+  const all = Math.max(width, height) < app.settings.video.max_side - 1;
+  return `The video will be ${width} × ${height} pixels${all ? ", the full size of the photos after any cropping" : ""}.`;
+}
+
+/** How long the video gets, and what happens to the photos. */
+function paceText() {
+  const p = app.photos;
+  if (!p) return "";
+  const each = p.photosPerFrame;
+  const how = each <= 1
+    ? "Every photo is one frame."
+    : app.settings.video.extra_photos === "blend"
+      ? `About ${round(each, 1)} photos are blended into each frame.`
+      : `About 1 in ${round(each, 1)} photos is shown.`;
+  return `${plural(p.names.length, "photo")} in ${clock(p.frames / p.fps)}, at ${round(p.fps, 2)} frames per second. ${how}`;
 }
 
 function widgetName(widget) {
@@ -1131,7 +1279,7 @@ function gapList() {
     return group;
   }
   const specs = Object.fromEntries(app.start.schema.gap.map((s) => [s.name, s]));
-  const { gap: choices, video } = app.settings;
+  const { gap: choices } = app.settings;
   const all = { ...USES, fill: "Rebuild the missing pictures" };
   for (const gap of gaps.slice(0, GAPS_SHOWN)) {
     const own = choices.find((c) => c.after === gap.name);
@@ -1166,7 +1314,7 @@ function gapList() {
         h("button", {
           type: "button", class: "link", "aria-label": `Play the gap at ${time}`,
           onclick: () =>
-            api("clip", { index: Math.max(0, gap.after - Math.round(1.5 * video.fps)), settings: app.settings })
+            api("clip", { index: Math.max(0, gap.after - Math.round(1.5 * app.photos.fps * app.photos.photosPerFrame)), settings: app.settings })
               .then(poll, (e) => problem("job", e.message)),
         }, "Play")),
       select,
@@ -1223,6 +1371,7 @@ function showPanel() {
 
 /** After the photos changed. Keeps the control that is being used, such as a slider in motion. */
 function refreshPanel() {
+  if ($("pace")) $("pace").textContent = paceText();
   const list = $("gap-list");
   if (!list || !$("panel").contains(document.activeElement)) showPanel();
   else if (!list.contains(document.activeElement)) list.replaceWith(gapList());
@@ -1467,7 +1616,7 @@ function makeDialog() {
     name: app.output ? baseName(app.output) : `${source}.mp4`,
     button: "Make video",
     extra: [
-      h("p", { class: "muted" }, `${plural(p.names.length, "photo")} at ${video.fps} per second: ${clock(p.frames / video.fps)} of video${p.videos > 1 ? ` in ${p.videos} files with a number after the name` : ""}, up to ${video.max_side} pixels on the longest side.`),
+      h("p", { class: "muted" }, `${paceText()} ${p.videos > 1 ? `The video is divided into ${p.videos} files with a number after the name. ` : ""}${sizeText() || `Up to ${video.max_side} pixels on the longest side.`}`),
     ],
     save: async (path, overwrite) => {
       await api("render", { output: path, settings: app.settings, overwrite });
@@ -1644,8 +1793,10 @@ function wire() {
   $("player-close").onclick = closePlayer;
   $("at").onchange = () => {
     const s = seconds($("at").value);
-    const frame = Math.floor(s * app.settings.video.fps + 1e-6);
-    if (s !== null && app.photos) go(app.photos.starts.findLastIndex((start) => start <= frame));
+    if (s !== null && app.photos) {
+      const frame = Math.floor(s * app.photos.fps + 1e-6);
+      go(app.photos.starts.findLastIndex((start) => start <= frame));
+    }
     $("at").blur();
     showPosition();
   };

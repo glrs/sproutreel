@@ -162,7 +162,7 @@ def test_preview_is_what_the_video_shows(client, tmp_path):
 
 def test_video_and_clip(client, photos, tmp_path):
     opened(client, photos)
-    settings = replace(PLAIN, video=replace(PLAIN.video, fps=1.0))
+    settings = replace(PLAIN, video=replace(PLAIN.video, speed=1 / 30))
     client.post("clip", index=4, settings=asdict(settings))
     state = client.wait(2)
     assert state["last"]["result"] == {"first": 4, "frames": 5}
@@ -188,6 +188,24 @@ def test_video_and_clip(client, photos, tmp_path):
     assert client.ask("GET", "/api/video?which=final", Range="bytes=99999999-")[0].status == 416
 
 
+@pytest.mark.parametrize("extra", ["blend", "skip"])
+def test_the_page_knows_when_photos_are_seen(client, photos, extra):
+    video = replace(PLAIN.video, speed=3.0, extra_photos=extra)
+    settings = replace(PLAIN, video=video)
+    listed = opened(client, photos, settings)
+    assert (listed["fps"], listed["photosPerFrame"], listed["frames"]) == (30, 3, 4)
+    assert listed["starts"] == [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3]
+    # A clip has a frame even if far more photos go by than there are.
+    for n, speed in enumerate((3.0, 1000.0), 2):
+        fast = replace(settings, video=replace(video, speed=speed))
+        client.post("clip", index=11, settings=asdict(fast))
+        assert client.wait(n)["last"]["result"]["frames"] >= 1
+    impossible = replace(settings, gaps=replace(settings.gaps, long="fade"))
+    impossible = replace(impossible, video=replace(video, length=1.0))
+    error = client.post("photos", 400, settings=asdict(impossible))["error"]
+    assert "pauses at the gaps alone take 1.2 seconds" in error
+
+
 def test_clip_is_the_same_part_of_the_video(tmp_path):
     """Grain is averaged over neighbours, also those just outside the clip."""
     Plant().shoot(tmp_path / "p", 10)
@@ -200,6 +218,22 @@ def test_clip_is_the_same_part_of_the_video(tmp_path):
     assert all((a == b).all() for a, b in zip(part, whole[3:7], strict=True))
     for i in (0, 6, 5):  # there is no overlay here
         assert (renderer.picture(i, 2) == whole[i]).all()
+
+
+def test_size_is_what_the_video_gets(client, tmp_path):
+    Plant().shoot(tmp_path / "plant", 6)
+    settings = Settings()
+    assert client.post("size", 400, settings=asdict(settings))["error"]  # nothing is open
+    version = opened(client, tmp_path / "plant", settings)["version"]
+    sizes = set()
+    for side in (3840, 641, 640):
+        small = replace(settings, video=replace(settings.video, max_side=side))
+        width, height = client.post("size", settings=asdict(small))
+        data = client.post("frame", version=version, index=0, side=side, settings=asdict(small))
+        frame = cv2.imdecode(np.frombuffer(data, np.uint8), 1)
+        assert (height, width) == frame.shape[:2]
+        sizes.add(width)
+    assert len(sizes) == 2 and max(sizes) <= 1200 and min(sizes) == 640
 
 
 def test_dark_photo_is_not_in_the_preview(client, tmp_path):
@@ -297,7 +331,14 @@ def test_settings_survive_being_written():
     settings = settings_from(
         {
             "timezone": "Europe/Stockholm",
-            "video": {"fps": 12.5, "crf": 20, "preset": "slow"},
+            "video": {
+                "fps": 12.5,
+                "speed": 3.0,
+                "length": 40.5,
+                "extra_photos": "skip",
+                "crf": 20,
+                "preset": "slow",
+            },
             "stabilize": {"enabled": False},
             "gaps": {"fill_up_to": 5, "long": "fade"},
             "gap": [{"after": "a b.jpg", "use": "closeup", "zoom": 1.5}],

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import threading
 from collections import OrderedDict
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -18,8 +18,10 @@ from .errors import SproutreelError
 from .gaps import (
     Frame,
     Gap,
+    Pace,
     compose,
     find_gaps,
+    find_pace,
     finish,
     plan_frames,
     shown_photo,
@@ -41,7 +43,7 @@ from .threads import Progress, ordered_map
 class Summary:
     videos: list[Path]  # one, unless a gap divides it
     frames: int  # in all of them
-    fps: float
+    pace: Pace
     listed: PhotoList
     measured: Measurement
     plan: Plan
@@ -187,9 +189,11 @@ class Renderer:
         images = list(ordered_map(straight, near, workers))
         return self._finish(i, images, i - near.start)
 
-    def pictures(self, only: range, workers: int) -> Iterator[np.ndarray]:
+    def pictures(self, only: Collection[int], workers: int) -> Iterator[np.ndarray]:
         """What picture() gives for many photos in order, with every photo read once."""
-        near = range(max(0, only.start - self.reach), min(len(self.photos), only.stop + self.reach))
+        near = range(
+            max(0, min(only) - self.reach), min(len(self.photos), max(only) + self.reach + 1)
+        )
 
         def finish(item: tuple[int, tuple[list[np.ndarray], int]]) -> np.ndarray:
             i, (images, middle) = item
@@ -202,9 +206,7 @@ class Renderer:
 
     def frames(self, planned: Sequence[Frame], workers: int) -> Iterator[np.ndarray]:
         """Finished frames of the video, in order."""
-        first = min(f.photo if f.before is None else f.before for f in planned)
-        last = max(f.photo + (f.ahead > 0) for f in planned)
-        photos = range(first, last + 1)
+        needed = set().union(*(f.needs for f in planned))
 
         def draw(item: tuple[Frame, list[np.ndarray]]) -> np.ndarray:
             frame, pictures = item
@@ -212,8 +214,13 @@ class Renderer:
             self.overlay.draw(image, shown_photo(frame, self.photos))
             return finish(image, frame)
 
-        pictures = zip(photos, self.pictures(photos, workers), strict=True)
+        pictures = zip(sorted(needed), self.pictures(needed, workers), strict=True)
         return ordered_map(draw, with_pictures(planned, pictures), workers)
+
+
+def plan_all(count: int, gaps: list[Gap], pace: Pace, settings: Settings) -> list[list[Frame]]:
+    blend = settings.video.extra_photos == "blend"
+    return plan_frames(count, gaps, pace.fps, settings.gaps.show_time, pace.step, blend)
 
 
 def render_video(
@@ -236,13 +243,15 @@ def render_video(
     renderer = Renderer(listed, measured, settings)
     plan, measured = renderer.plan, renderer.measured
     gaps = find_gaps(renderer.photos, settings)
-    videos = plan_frames(len(renderer.photos), gaps, settings.video.fps, settings.gaps.show_time)
+    pace = find_pace(len(renderer.photos), gaps, settings.video)
+    videos = plan_all(len(renderer.photos), gaps, pace, settings)
     if only is not None:
         videos = [[f for frames in videos for f in frames if f.photo in only]]
     paths = video_paths(output, len(videos))
+    encoding = replace(settings.video, fps=pace.fps)
     total, done = sum(map(len, videos)), 0
     for path, frames in zip(paths, videos, strict=True):
-        with VideoWriter(path, plan.width, plan.height, settings.video) as video:
+        with VideoWriter(path, plan.width, plan.height, encoding) as video:
             for image in renderer.frames(frames, workers or default_workers()):
                 video.write(image)
                 done += 1
@@ -252,7 +261,7 @@ def render_video(
     return Summary(
         paths,
         done,
-        settings.video.fps,
+        pace,
         listed,
         measured,
         plan,
