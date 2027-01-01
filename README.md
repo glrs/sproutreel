@@ -22,24 +22,24 @@ Nothing else is needed; ffmpeg is included.
 
 ## Make a video
 
-1. **Open Sproutreel.** Its page appears in your browser. Everything runs on your computer, and no
-   other computer can open the page. On a Mac, click the Dock icon to get the page back.
-2. **Click "Open photos…"** and choose a folder with JPEG, PNG, TIFF, BMP or WebP photos.
-3. **Adjust what you like.** You see each photo as it will look in the video, and can play a few
-   seconds.
+1. **Open Sproutreel.** It appears in your browser, but everything runs on your computer and no
+   other computer can open it.
+2. **Click "Open photos…"** and choose a folder with JPEG, PNG, TIFF, BMP or WebP photos. They can
+   also be packed in a series of `.tar.gz` files.
+3. **Adjust what you like.** The preview shows your changes right away, and can play a few seconds.
    - *Picture*: camera shake, flicker, grain and the dark background.
    - *Overlay*: text and gauges, which you drag into place.
    - *Video*: speed or length, resolution, and what to show where photos are missing.
 4. **Click "Make video…"**
 
 Your photos are only read, never changed. If they are on a separate drive, such as a USB stick,
-the page refuses to save anything on that drive.
+Sproutreel does not save anything on that drive, so choose another place for the video.
 
 ## Good to know
 
 - **Missing photos:** by default the video goes on with the next photo. Sproutreel can also rebuild
   missing pictures from the photos on both sides, without an AI model. That suits up to about 5 in
-  a row; from about 10, leaves can look doubled. Long gaps can be hidden with a close-up, a fade or
+  a row; from about 10, the subject can look doubled. Long gaps can be hidden with a close-up, a fade or
   a dissolve, or split the video in two.
 - **Backgrounds:** only a dark one, such as black or navy cloth, is changed. White, bright and
   strongly lit backgrounds stay as they are.
@@ -50,23 +50,23 @@ the page refuses to save anything on that drive.
   ```json
   {"file": "a.jpg", "ts": "2025-09-20T23:53:59.817Z", "temp": 27.2, "rh": 63}
   ```
-- **Packed chunks** (`.tar.gz`, `.tgz` or `.tar`) with photos and their manifest are read without
-  unpacking them to disk. All chunks in a folder become one video, so keep one folder per project.
-  Overlapping chunks are fine; each photo is used once.
+- **Packed photos** (`.tar.gz`, `.tgz` or `.tar`, with or without a manifest) are read without
+  unpacking them to disk. All files in a folder become one video, so keep one folder per project.
+  If the same photo is in two files, it is used once.
 
 ## From the command line
 
-Everything also works without the page:
+Everything also works without the visual interface:
 
 ```bash
 sproutreel make PHOTOS -o video.mp4
-sproutreel make PHOTOS -o video.mp4 --from 2026-02-02 --to 2026-02-04T19:50   # or names of chunks
+sproutreel make PHOTOS -o video.mp4 --from 2026-02-02 --to 2026-02-04T19:50   # or names of packed files
 sproutreel settings > settings.toml      # an example file that explains every setting
 sproutreel make PHOTOS -o video.mp4 --settings settings.toml
-sproutreel gui PHOTOS                    # open the page with these photos
+sproutreel gui PHOTOS                    # open the visual interface with these photos
 ```
 
-The page can save and load the same settings files. `make` ends with a summary that names the gaps
+The visual interface can save and load the same settings files. `make` ends with a summary that names the gaps
 and every photo that was left out. If memory is short, use `--workers 2` or a smaller `max_side`
 in the settings. In a file with `fps` but neither `speed` nor `length`, `fps` decides the speed.
 
